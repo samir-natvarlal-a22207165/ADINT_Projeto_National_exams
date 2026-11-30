@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Welcome, {{ user.name }}</h1>
+<p>Your role: <strong>{{ user.role }}</strong></p>
+<ul class="menu">
+  {% for label, href in menu %}<li><a href="{{ href }}">{{ label }}</a></li>{% endfor %}
+</ul>
+{% endblock %}

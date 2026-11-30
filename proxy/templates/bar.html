@@ -1,0 +1,14 @@
+<style>
+.proxy-bar { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; background: #1f2937; color: #fff; padding: .5rem .8rem; border-radius: 4px; margin-bottom: 1rem; font: 14px system-ui, sans-serif; }
+.proxy-bar a { color: #cfe3ff; text-decoration: none; }
+.proxy-bar a:hover { text-decoration: underline; }
+.proxy-bar .who { margin-left: auto; }
+.proxy-bar form { display: inline; margin: 0; }
+.proxy-bar button { font: inherit; cursor: pointer; }
+</style>
+<div class="proxy-bar" role="navigation">
+  <a href="/"><strong>Exams</strong></a>
+  {% for label, href in menu %}<a href="{{ href }}">{{ label }}</a>{% endfor %}
+  <span class="who">{{ user.name }} ({{ user.role }})
+    <form method="post" action="/logout"><button type="submit">Log out</button></form></span>
+</div>
