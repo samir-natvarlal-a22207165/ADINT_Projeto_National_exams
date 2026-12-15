@@ -7,6 +7,7 @@ from datetime import date, datetime
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 
 from models import Enrollment, Exam, db
+from tracing import init_tracing, logged_request, logged_xmlrpc, standard_headers
 from utils import UUIDConverter, parse_positive_int, parse_uuid, read_csv_upload
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -18,6 +19,7 @@ app.url_map.converters["uuid"] = UUIDConverter
 app.config["SECRET_KEY"] = os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "admin.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+init_tracing(app, "admin")
 db.init_app(app)
 
 with app.app_context():
@@ -112,10 +114,11 @@ def order_printing(exam_id):
         flash("Enroll students before ordering the printing.", "error")
     else:
         try:
-            printing = xmlrpc.client.ServerProxy(PRINTING_URL.rstrip("/") + "/api")
-            reply = printing.print_resolution_sheets(
-                exam.id, exam.course, exam.date.isoformat(), n_students, request.headers.get("X-User-Id", ORDERED_BY_UNKNOWN)
-            )
+            url = PRINTING_URL.rstrip("/") + "/api"
+            with xmlrpc.client.ServerProxy(url, headers=tuple(standard_headers().items())) as printing:
+                reply = logged_xmlrpc(url, "print_resolution_sheets", lambda: printing.print_resolution_sheets(
+                    exam.id, exam.course, exam.date.isoformat(), n_students,
+                    request.headers.get("X-User-Id", ORDERED_BY_UNKNOWN)), resource="exams/" + exam.id)
         except xmlrpc.client.Fault as e:
             if e.faultCode == PRINTING_ALREADY_PRINTED:
                 exam.printing_ordered = True
@@ -212,7 +215,7 @@ def api_exam_sheets(exam_id):
     if db.session.get(Exam, exam_id) is None:
         return jsonify(error="not found"), 404
     try:
-        response = requests.request("GET", PRINTING_URL.rstrip("/") + "/api/exams/%s/sheets" % exam_id,
+        response = logged_request("GET", PRINTING_URL.rstrip("/") + "/api/exams/%s/sheets" % exam_id, "printing",
                                     timeout=30, allow_redirects=False)
         if response.status_code == 404:
             return jsonify(error="not found"), 404

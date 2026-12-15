@@ -11,6 +11,7 @@ from werkzeug.utils import secure_filename
 
 from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
 from pdf_utils import QUESTIONS, InvalidPdfError, ScanError, split_scan
+from tracing import init_tracing, logged_request
 from utils import UUIDConverter, parse_positive_int, parse_uuid
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -25,6 +26,7 @@ app.config["SECRET_KEY"] = os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "correction.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
+init_tracing(app, "correction")
 db.init_app(app)
 
 with app.app_context():
@@ -39,7 +41,7 @@ def file_too_large(error):
 
 def admin_get(path):
     try:
-        response = requests.request("GET", ADMIN_URL + path, timeout=30, allow_redirects=False)
+        response = logged_request("GET", ADMIN_URL + path, "admin", timeout=30, allow_redirects=False)
         if response.status_code == 404:
             raise ValueError("exam does not exist")
         if response.status_code != 200:

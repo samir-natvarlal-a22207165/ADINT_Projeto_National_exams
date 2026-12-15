@@ -1,9 +1,12 @@
 import io
 import os
+import time
 from datetime import datetime
 
-from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Flask, g, jsonify, redirect, render_template, request, send_file, url_for
 from flask_xmlrpcre.xmlrpcre import Fault, XMLRPCHandler
+
+import tracing
 
 from models import PrintJob, ResolutionSheet, db
 from pdf_utils import build_resolution_pdf
@@ -16,6 +19,7 @@ app.url_map.converters["uuid"] = UUIDConverter
 app.config["SECRET_KEY"] = os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "printing.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+tracing.init_tracing(app, "printing")
 db.init_app(app)
 with app.app_context():
     db.create_all()
@@ -25,6 +29,23 @@ handler.connect(app, "/api")
 
 @handler.register
 def print_resolution_sheets(exam_id, course, date, n_students, ordered_by):
+    status, details = 200, ""
+    try:
+        return create_print_job(exam_id, course, date, n_students, ordered_by)
+    except Fault as error:
+        status, details = 500, str(error)
+        raise
+    finally:
+        exam_uuid = tracing.valid_uuid(exam_id)
+        record = tracing.hop_record("printing", request.url_root, "XML-RPC", "print_resolution_sheets",
+                                    g.started_at, int((time.perf_counter() - g.started_clock) * 1000), status,
+                                    resource="exams/" + exam_uuid if exam_uuid else None, details=details,
+                                    client="admin", client_addr=request.remote_addr)
+        record["server"] = "printing"
+        tracing.post_record(record)
+
+
+def create_print_job(exam_id, course, date, n_students, ordered_by):
     if not (isinstance(exam_id, str) and isinstance(course, str) and isinstance(date, str)
             and type(n_students) is int and isinstance(ordered_by, str)):
         raise Fault(6, "wrong argument types: expected (str, str, str, int, str)")

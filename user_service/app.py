@@ -6,6 +6,7 @@ from flask import Flask, flash, g, jsonify, redirect, render_template, request, 
 from sqlalchemy.exc import IntegrityError
 
 from models import ROLES, Administrator, Invigilator, Professor, Student, User, db
+from tracing import init_tracing
 from utils import UUIDConverter, parse_positive_int, parse_uuid, read_csv_upload
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
@@ -14,6 +15,7 @@ app.url_map.converters["uuid"] = UUIDConverter
 app.config["SECRET_KEY"] = os.environ.get("USER_SECRET_KEY") or os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "users.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+init_tracing(app, "user", browser=True)
 db.init_app(app)
 with app.app_context():
     db.create_all()

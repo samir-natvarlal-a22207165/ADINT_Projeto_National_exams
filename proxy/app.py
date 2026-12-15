@@ -5,32 +5,29 @@ import re
 from urllib.parse import quote, urlsplit
 
 import requests
-from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from config import ACCESS, LOG_URL, MENU, SERVICES, USER_URL, VALIDATORS
+from tracing import init_tracing, logged_request
 
 app = Flask(__name__, static_folder=None)
 app.config.update(
     SECRET_KEY=os.environ.get("PROXY_SECRET_KEY") or os.urandom(32),
-    SESSION_COOKIE_NAME="adint_proxy",  # services have their own "session" cookie
+    SESSION_COOKIE_NAME="adint_proxy",
     SESSION_COOKIE_HTTPONLY=True,
-    SESSION_COOKIE_SAMESITE="Lax",  # browsers do not send it on cross-site POSTs
-    MAX_CONTENT_LENGTH=200 * 1024 * 1024,  # scans can be large (same limit as the Correction service)
+    SESSION_COOKIE_SAMESITE="Lax",
+    MAX_CONTENT_LENGTH=200 * 1024 * 1024,
 )
+
+init_tracing(app, "proxy", browser=True)
 
 TIMEOUT = 30
 INTERNAL_KEY = os.environ.get("INTERNAL_KEY", "dev-internal-key")
 
-# Only these request headers reach the services. Everything else (in particular any
-# X-User-* sent by the browser) is dropped, so an identity can not be faked.
 FORWARD_HEADERS = ("Content-Type", "Accept", "Accept-Language", "User-Agent")
-# and only these come back
 RETURN_HEADERS = ("Content-Type", "Content-Disposition", "Cache-Control")
 
 
-# ---------------------------------------------------------------------------
-# helpers
-# ---------------------------------------------------------------------------
 def current_user():
     return session.get("user")
 
@@ -45,29 +42,6 @@ def safe_next(target):
     if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
         return target
     return None
-
-
-def log_event(endpoint, server, user=None, resource=None):
-    """Tell the Log service about a request done by the proxy (part 2, step F).
-
-    Disabled while LOG_URL is empty. A Log service failure never breaks a request.
-    """
-    if not LOG_URL:
-        return
-    try:
-        requests.post(
-            LOG_URL + "/api/logs",
-            json={
-                "client": request.remote_addr,
-                "server": server,
-                "endpoint": endpoint,
-                "user": user["id"] if user else None,
-                "resource": resource,
-            },
-            timeout=1,
-        )
-    except requests.RequestException:
-        pass
 
 
 def is_allowed(role, service, method, path):
@@ -89,7 +63,7 @@ def error_page(status, title, message):
 def authenticate(login, password):
     """Ask the User service to validate the credentials. Returns (user dict, error message)."""
     try:
-        r = requests.request("POST", USER_URL + "/api/login", json={"login": login, "password": password},
+        r = logged_request("POST", USER_URL + "/api/login", "user", json={"login": login, "password": password},
                              headers={"X-Internal-Key": INTERNAL_KEY}, timeout=TIMEOUT)
     except requests.RequestException:
         return None, "The User service is not available, try again later."
@@ -97,25 +71,26 @@ def authenticate(login, password):
         return None, "Invalid login or password."
     if r.status_code != 200:
         return None, "The User service could not validate the login."
-    user = r.json()
+    try:
+        user = r.json()
+    except ValueError:
+        return None, "The User service could not validate the login."
     if user.get("role") not in ACCESS:
         return None, "Users with the role '%s' can not use this application." % user.get("role")
     return {key: user[key] for key in ("id", "login", "name", "role", "is_superuser")}, None
 
 
-# ---------------------------------------------------------------------------
-# login / logout / home
-# ---------------------------------------------------------------------------
 @app.route("/login", methods=["GET", "POST"])
 def login():
     target = safe_next(request.values.get("next"))
     if request.method == "POST":
         user, error = authenticate(request.form.get("login", "").strip(), request.form.get("password", ""))
         if user is not None:
-            session.clear()  # new session after a login
+            session.clear()
             session["user"] = user
-            log_event("/login", "user_service", user, "users/%s" % user["id"])
+            g.log_resource = "users/" + user["id"]
             return redirect(target or url_for("home"))
+        g.log_details = "login failed: " + request.form.get("login", "").strip()
         flash(error, "error")
         return render_template("login.html", next=target), 401
     if current_user() is not None:
@@ -125,7 +100,6 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    log_event("/logout", "proxy", current_user())
     session.clear()
     return redirect(url_for("login"))
 
@@ -134,13 +108,11 @@ def logout():
 def home():
     user = current_user()
     if user is None:
+        g.log_details = "authentication required"
         return redirect(url_for("login"))
     return render_template("home.html", user=user, menu=MENU.get(user["role"], []))
 
 
-# ---------------------------------------------------------------------------
-# forwarding
-# ---------------------------------------------------------------------------
 HTML_LINK = re.compile(r"""(\b(?:href|action|src)\s*=\s*)(["'])/(?!/)""", re.IGNORECASE)
 HTML_NAV = re.compile(r"<nav\b.*?</nav>", re.IGNORECASE | re.DOTALL)
 HTML_BODY = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
@@ -165,7 +137,7 @@ def rewrite_location(location, service):
     base = urlsplit(SERVICES[service])
     if parts.scheme or parts.netloc:
         if parts.netloc != base.netloc:
-            return location  # another site, leave it
+            return location
         location = (parts.path or "/") + ("?" + parts.query if parts.query else "")
     if location.startswith("/") and not location.startswith("//"):
         return "/%s%s" % (service, location)
@@ -180,7 +152,7 @@ def scope_cookie(cookie, service):
 
 def user_lookup(params):
     try:
-        response = requests.request("GET", USER_URL + "/api/users", params=params, headers={"X-Internal-Key": INTERNAL_KEY}, timeout=TIMEOUT,
+        response = logged_request("GET", USER_URL + "/api/users", "user", params=params, headers={"X-Internal-Key": INTERNAL_KEY}, timeout=TIMEOUT,
                                     allow_redirects=False)
         if response.status_code != 200:
             raise ValueError("The user service could not validate the request")
@@ -256,18 +228,18 @@ def forward(service, path):
         return error_page(404, "Not found", "There is nothing here.")
     user = current_user()
     if user is None:
+        g.log_details = "authentication required"
         if wants_json():
             return jsonify({"error": "authentication required"}), 401
         return redirect(url_for("login", next=request.full_path.rstrip("?")))
 
     service_path = "/" + path
     if not is_allowed(user["role"], service, request.method, service_path):
-        log_event(request.path, service, user, "denied")
+        g.log_details = "role %s denied service %s path %s" % (user["role"], service, service_path)
         return error_page(403, "Forbidden", "Your role does not have access to this page.")
 
     params = request.args.items(multi=True)
     if user["role"] == "student" and service == "admin" and service_path == "/students":
-        # a student only sees their own enrollments
         params = [("student_id", user["id"])]
 
     data, files = request.get_data(), None
@@ -290,28 +262,27 @@ def forward(service, path):
         "X-User-Role": user["role"],
         "X-User-Name": quote(user["name"]),
         "X-Forwarded-For": request.remote_addr or "",
-        "Accept-Encoding": "identity",  # the proxy has to read the HTML
+        "Accept-Encoding": "identity",
     })
-    # the proxy's own cookie never goes to a service
     cookies = {k: v for k, v in request.cookies.items() if k != app.config["SESSION_COOKIE_NAME"]}
 
     try:
-        upstream = requests.request(
+        upstream = logged_request(
             request.method,
             SERVICES[service] + service_path,
+            service,
             params=list(params),
             data=data,
             files=files,
             headers=headers,
             cookies=cookies,
-            allow_redirects=False,  # redirects must go through the proxy too
+            allow_redirects=False,
             timeout=TIMEOUT,
         )
     except requests.RequestException:
-        log_event(request.path, service, user, "unavailable")
+        g.log_details = "The %s service is not available" % service
         return error_page(502, "Service unavailable", "The %s service is not available, try again later." % service)
 
-    log_event(request.path, service, user)
 
     body = upstream.content
     content_type = upstream.headers.get("Content-Type", "")
@@ -346,5 +317,4 @@ def bad_method(_):
 
 
 if __name__ == "__main__":
-    # 8000 and not 5000: on macOS port 5000 is taken by AirPlay Receiver
     app.run(port=8000, debug=True)
