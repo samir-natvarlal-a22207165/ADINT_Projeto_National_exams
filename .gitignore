@@ -5,3 +5,8 @@ __pycache__/
 *.sqlite
 log_service/logs/
 .pytest_cache/
+test_*.py
+*_test.py
+conftest.py
+logs/
+*.log
