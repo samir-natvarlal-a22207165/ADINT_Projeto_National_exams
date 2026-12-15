@@ -1,3 +1,7 @@
 .venv/
 __pycache__/
 .claude/
+.conda-env/
+*.sqlite
+log_service/logs/
+.pytest_cache/

@@ -1,11 +1,39 @@
-"""Small helpers used by the service (every service has an identical copy)."""
+"""shared identifier and csv helpers."""
 import csv
 import io
+import uuid
 
-from werkzeug.routing import IntegerConverter
+from werkzeug.routing import BaseConverter, IntegerConverter, ValidationError
 
-# Largest identifier accepted anywhere (also the XML-RPC integer limit).
 MAX_ID = 2**31 - 1
+UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
+
+
+def new_id():
+    return str(uuid.uuid4())
+
+
+def parse_uuid(raw, label):
+    try:
+        value = uuid.UUID(raw.strip())
+        if value.version != 4:
+            raise ValueError
+    except (ValueError, AttributeError, TypeError):
+        raise ValueError("%s must be a valid UUID v4" % label)
+    return str(value)
+
+
+class UUIDConverter(BaseConverter):
+    regex = UUID_PATTERN
+
+    def to_python(self, value):
+        try:
+            return parse_uuid(value, "identifier")
+        except ValueError:
+            raise ValidationError
+
+    def to_url(self, value):
+        return parse_uuid(value, "identifier")
 
 
 class BoundedIntConverter(IntegerConverter):
