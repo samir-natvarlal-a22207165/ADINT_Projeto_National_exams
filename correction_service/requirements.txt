@@ -3,3 +3,4 @@ Flask-SQLAlchemy
 PyMuPDF
 opencv-python
 numpy
+requests

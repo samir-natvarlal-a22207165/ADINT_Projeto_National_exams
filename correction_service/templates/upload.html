@@ -2,11 +2,12 @@
 {% block content %}
 <h2>Upload the scan of the exam resolutions</h2>
 <form method="post" enctype="multipart/form-data">
-  <label for="exam_id">Exam identifier</label>
-  <input type="text" name="exam_id" id="exam_id" value="{{ request.form.get('exam_id', '') }}">
-
-  <label for="course">Course</label>
-  <input type="text" name="course" id="course" value="{{ request.form.get('course', '') }}">
+  <label for="exam_id">Exam</label>
+  <select name="exam_id" id="exam_id" required>
+    {% for exam in exams or [] %}
+    <option value="{{ exam.id }}" {% if request.form.get('exam_id') == exam.id %}selected{% endif %}>{{ exam.course }} ({{ exam.date }})</option>
+    {% endfor %}
+  </select>
 
   <label for="file">Scanned PDF</label>
   <input type="file" name="file" id="file" accept=".pdf,application/pdf" required>

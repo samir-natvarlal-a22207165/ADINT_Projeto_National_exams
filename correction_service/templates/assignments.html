@@ -1,20 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Assign a professor to an exam question</h2>
-{% if not exam_ids and not courses %}
-<p class="muted">No exams yet: the exams to choose from are the ones given when uploading a scan.</p>
-{% endif %}
+{% if exams is not none and not exams %}<p>No exams yet.</p>{% endif %}
 <form method="post">
-  <label for="exam_id">Exam identifier</label>
-  <select name="exam_id" id="exam_id">
-    <option value="">-</option>
-    {% for e in exam_ids %}<option value="{{ e }}" {% if request.form.get('exam_id') == e|string %}selected{% endif %}>{{ e }}</option>{% endfor %}
-  </select>
-
-  <label for="course">Course</label>
-  <select name="course" id="course">
-    <option value="">-</option>
-    {% for c in courses %}<option value="{{ c }}" {% if request.form.get('course') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+  <label for="exam_id">Exam</label>
+  <select name="exam_id" id="exam_id" required>
+    {% for exam in exams or [] %}
+    <option value="{{ exam.id }}" {% if request.form.get('exam_id') == exam.id %}selected{% endif %}>{{ exam.course }} ({{ exam.date }})</option>
+    {% endfor %}
   </select>
 
   <label for="question_number">Question</label>
@@ -22,11 +15,8 @@
     {% for q in questions %}<option value="{{ q }}">{{ q }}</option>{% endfor %}
   </select>
 
-  <label for="professor_id">Professor identifier</label>
-  <input type="text" name="professor_id" id="professor_id" value="{{ request.form.get('professor_id', '') }}">
-
-  <label for="professor_name">Professor name</label>
-  <input type="text" name="professor_name" id="professor_name" value="{{ request.form.get('professor_name', '') }}">
+  <label for="professor_login">Professor login</label>
+  <input type="text" name="professor_login" id="professor_login" required value="{{ request.form.get('professor_login', '') }}">
 
   <p><button type="submit">Assign</button></p>
 </form>

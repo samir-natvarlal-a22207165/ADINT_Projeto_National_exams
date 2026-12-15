@@ -3,26 +3,28 @@ import math
 import os
 from datetime import datetime
 
+import requests
+
 from flask import Flask, flash, redirect, render_template, request, send_file, url_for
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
-from models import ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
+from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
 from pdf_utils import QUESTIONS, InvalidPdfError, ScanError, split_scan
-from utils import MAX_ID, BoundedIntConverter, parse_positive_int
+from utils import UUIDConverter, parse_positive_int, parse_uuid
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+ADMIN_URL = os.environ.get("ADMIN_URL", "http://127.0.0.1:5002").rstrip("/")
 
-# The uploader of a scan is not known (there is no login).
 UPLOADER_PLACEHOLDER = "unknown"
 
 
 app = Flask(__name__)
-app.url_map.converters["int"] = BoundedIntConverter
-app.config["SECRET_KEY"] = "dev-correction-service"
+app.url_map.converters["uuid"] = UUIDConverter
+app.config["SECRET_KEY"] = os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "correction.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024  # scans can be large
+app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 db.init_app(app)
 
 with app.app_context():
@@ -35,83 +37,77 @@ def file_too_large(error):
     return redirect(url_for("upload_scan"))
 
 
+def admin_get(path):
+    try:
+        response = requests.request("GET", ADMIN_URL + path, timeout=30, allow_redirects=False)
+        if response.status_code == 404:
+            raise ValueError("exam does not exist")
+        if response.status_code != 200:
+            raise ValueError("The admin service is not available")
+        return response.json()
+    except (requests.RequestException, requests.exceptions.JSONDecodeError):
+        raise ValueError("The admin service is not available")
+
+
 def parse_exam(form):
-    """(exam_id, course) from a form; at least one of the two is required."""
-    exam_id = parse_positive_int(form.get("exam_id"), "exam identifier", required=False)
-    course = (form.get("course") or "").strip() or None
-    if exam_id is None and course is None:
-        raise ValueError("give the exam identifier, the course, or both")
-    return exam_id, course
+    exam_id = parse_uuid(form.get("exam_id"), "exam identifier")
+    exam = admin_get("/api/exams/" + exam_id)
+    try:
+        return exam_id, exam["course"], datetime.strptime(exam["date"], "%Y-%m-%d").date()
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("The admin service is not available")
 
 
 def assigned_professor(answer, assignments):
     """Label of the professor assigned to the question of an answer, or None."""
     for a in assignments:
-        if a.question_number == answer.question_number and a.same_exam(answer):
+        if a.question_number == answer.question_number and a.exam_id == answer.exam_id:
             return a.professor_label
     return None
 
 
-def scanned_exams():
-    """(exam identifiers, courses) given in the saved uploads, for the dropdowns of AD_4."""
-    pdfs = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.confirmed.is_(True))
-    exam_ids = pdfs.filter(ExamCorrectionPdf.exam_id.isnot(None)).with_entities(ExamCorrectionPdf.exam_id).distinct()
-    courses = pdfs.filter(ExamCorrectionPdf.course.isnot(None)).with_entities(ExamCorrectionPdf.course).distinct()
-    return sorted(e for (e,) in exam_ids), sorted((c for (c,) in courses), key=str.lower)
-
-
 @app.route("/")
 def index():
-    return redirect(url_for("list_assigned"))
+    return redirect(url_for("assignments" if request.headers.get("X-User-Role") == "administrator" else "list_assigned"))
 
 
-# AD_4 - assign professors to the correction of a specific exam question
 @app.route("/assignments", methods=["GET", "POST"])
 def assignments():
-    exam_ids, courses = scanned_exams()
-    if request.method == "POST":
+    try:
+        exams = admin_get("/api/exams")
+        if not isinstance(exams, list):
+            raise ValueError("The admin service is not available")
+    except ValueError as error:
+        flash(str(error), "error")
+        exams = None
+    if request.method == "POST" and exams is not None:
         try:
-            exam_id, course = parse_exam(request.form)
-            # the dropdowns only offer the exams of the uploaded scans
-            if exam_id is not None and exam_id not in exam_ids:
-                raise ValueError("exam %d is not in any uploaded scan" % exam_id)
-            if course is not None and course not in courses:
-                raise ValueError("course '%s' is not in any uploaded scan" % course)
+            exam_id, course, exam_date = parse_exam(request.form)
             question = parse_positive_int(request.form.get("question_number"), "question number")
             if question > QUESTIONS:
                 raise ValueError("question number must be between 1 and %d" % QUESTIONS)
-            professor_id = parse_positive_int(request.form.get("professor_id"), "professor identifier", required=False)
-            professor_name = (request.form.get("professor_name") or "").strip() or None
-            if professor_id is None and professor_name is None:
-                raise ValueError("give the professor identifier, the name, or both")
-        except ValueError as e:
-            flash(str(e), "error")
+            professor_id = parse_uuid(request.form.get("professor_id"), "professor identifier")
+            professor_name = (request.form.get("professor_name") or "").strip()
+            if not professor_name:
+                raise ValueError("professor name is required")
+        except ValueError as error:
+            flash(str(error), "error")
         else:
-            # one professor per question: assigning again replaces the previous one
-            assignment = ProfessorAssignment.query.filter(
-                ProfessorAssignment.exam_id == exam_id,
-                ProfessorAssignment.course == course,
-                ProfessorAssignment.question_number == question,
-            ).first()
+            assignment = ProfessorAssignment.query.filter_by(exam_id=exam_id, question_number=question).first()
+            reassigned = assignment is not None
             if assignment is None:
-                assignment = ProfessorAssignment(exam_id=exam_id, course=course, question_number=question)
+                assignment = ProfessorAssignment(exam_id=exam_id, course=course, exam_date=exam_date,
+                                                  question_number=question)
                 db.session.add(assignment)
-            assignment.professor_id = professor_id
-            assignment.professor_name = professor_name
+            assignment.course, assignment.exam_date = course, exam_date
+            assignment.professor_id, assignment.professor_name = professor_id, professor_name
             db.session.commit()
-            flash(
-                "Question %d of exam %s assigned to %s."
-                % (question, assignment.exam_label, assignment.professor_label),
-                "ok",
-            )
+            flash("Question %d of exam %s %s to %s." % (question, assignment.exam_label,
+                  "reassigned" if reassigned else "assigned", assignment.professor_label), "ok")
             return redirect(url_for("assignments"))
-    rows = ProfessorAssignment.query.order_by(
-        ProfessorAssignment.exam_id, ProfessorAssignment.course, ProfessorAssignment.question_number
-    ).all()
-    return render_template(
-        "assignments.html", assignments=rows, questions=range(1, QUESTIONS + 1),
-        exam_ids=exam_ids, courses=courses,
-    )
+    rows = ProfessorAssignment.query.order_by(ProfessorAssignment.exam_date, ProfessorAssignment.exam_id,
+                                              ProfessorAssignment.question_number).all()
+    return render_template("assignments.html", assignments=rows, questions=range(1, QUESTIONS + 1), exams=exams)
 
 
 def read_upload(data):
@@ -123,19 +119,18 @@ def read_upload(data):
     """
     warnings, sheets, seen = [], [], {}
     for position, value, pngs in split_scan(data):
-        if not (value.isdecimal() and 0 < int(value) <= MAX_ID):
-            warnings.append(
-                "Sheet %d of the PDF was skipped: its QR code ('%s') is not a sheet identifier."
-                % (position, value[:40])
-            )
-        elif int(value) in seen:
-            warnings.append(
-                "Sheet %d of the PDF was skipped: sheet %s already appears as sheet %d of the same PDF."
-                % (position, value, seen[int(value)])
-            )
+        try:
+            sheet_id = parse_uuid(value, "sheet identifier")
+        except ValueError:
+            warnings.append("Sheet %d of the PDF was skipped: its QR code ('%s') is not a sheet identifier."
+                            % (position, value[:40]))
+            continue
+        if sheet_id in seen:
+            warnings.append("Sheet %d of the PDF was skipped: sheet %s already appears as sheet %d of the same PDF."
+                            % (position, sheet_id, seen[sheet_id]))
         else:
-            seen[int(value)] = position
-            sheets.append((int(value), pngs))
+            seen[sheet_id] = position
+            sheets.append((sheet_id, pngs))
     return sheets, warnings
 
 
@@ -164,7 +159,7 @@ def save_sheets(pdf, sheets):
         for question, png in enumerate(pngs, start=1):
             pdf.corrections.append(
                 QuestionCorrection(
-                    exam_id=pdf.exam_id, course=pdf.course, sheet_id=sheet_id,
+                    exam_id=pdf.exam_id, course=pdf.course, exam_date=pdf.exam_date, sheet_id=sheet_id,
                     question_number=question, page_png=png,
                 )
             )
@@ -179,15 +174,21 @@ def stored_name(original):
     return "%s_user-%s_%s" % (datetime.now().strftime("%Y%m%d-%H%M%S"), UPLOADER_PLACEHOLDER, name)
 
 
-# AD_5 - upload the scan of the exam resolutions
 @app.route("/upload", methods=["GET", "POST"])
 def upload_scan():
-    if request.method == "POST":
+    try:
+        exams = admin_get("/api/exams")
+        if not isinstance(exams, list):
+            raise ValueError("The admin service is not available")
+    except ValueError as error:
+        flash(str(error), "error")
+        exams = None
+    if request.method == "POST" and exams is not None:
         file = request.files.get("file")
         try:
             if not file or not file.filename:
                 raise InvalidPdfError("Choose a PDF file.")
-            exam_id, course = parse_exam(request.form)
+            exam_id, course, exam_date = parse_exam(request.form)
             data = file.read()
             if not data:
                 raise InvalidPdfError("The file is empty.")
@@ -201,13 +202,12 @@ def upload_scan():
                 flash("No sheet of the PDF could be used, nothing was saved.", "error")
             else:
                 pdf = ExamCorrectionPdf(
-                    exam_id=exam_id, course=course, filename=stored_name(file.filename), pdf_file=data
+                    exam_id=exam_id, course=course, exam_date=exam_date, filename=stored_name(file.filename), pdf_file=data
                 )
                 db.session.add(pdf)
                 conflicts = find_conflicts(sheets)
                 try:
                     if conflicts:
-                        # kept (as received) until the administrator confirms the replacement
                         db.session.commit()
                         return redirect(url_for("confirm_upload", pdf_id=pdf.id))
                     save_sheets(pdf, sheets)
@@ -222,14 +222,13 @@ def upload_scan():
                     )
                     return redirect(url_for("upload_scan"))
     uploads = []
-    for pdf in ExamCorrectionPdf.query.order_by(ExamCorrectionPdf.id.desc()).all():
+    for pdf in ExamCorrectionPdf.query.order_by(ExamCorrectionPdf.uploaded_at.desc(), ExamCorrectionPdf.id.desc()).all():
         pages = QuestionCorrection.query.filter(QuestionCorrection.pdf_id == pdf.id).count()
         uploads.append((pdf, pages // QUESTIONS))
-    return render_template("upload.html", uploads=uploads)
+    return render_template("upload.html", uploads=uploads, exams=exams)
 
 
-# Sheets that were already uploaded: ask before replacing them (and their grades)
-@app.route("/uploads/<int:pdf_id>/confirm", methods=["GET", "POST"])
+@app.route("/uploads/<uuid:pdf_id>/confirm", methods=["GET", "POST"])
 def confirm_upload(pdf_id):
     pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     if pdf.confirmed:
@@ -252,7 +251,7 @@ def confirm_upload(pdf_id):
     return render_template("confirm_overwrite.html", pdf=pdf, conflicts=find_conflicts(sheets))
 
 
-@app.route("/uploads/<int:pdf_id>/cancel", methods=["POST"])
+@app.route("/uploads/<uuid:pdf_id>/cancel", methods=["POST"])
 def cancel_upload(pdf_id):
     pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     if not pdf.confirmed:
@@ -262,14 +261,12 @@ def cancel_upload(pdf_id):
     return redirect(url_for("upload_scan"))
 
 
-# The original PDF, exactly as it was uploaded
-@app.route("/uploads/<int:pdf_id>/original.pdf")
+@app.route("/uploads/<uuid:pdf_id>/original.pdf")
 def upload_original(pdf_id):
     pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     return send_file(io.BytesIO(pdf.pdf_file), mimetype="application/pdf", download_name=pdf.filename)
 
 
-# PR_1 - list the resolutions to correct, whoever they are assigned to
 @app.route("/corrections")
 def list_assigned():
     owners = ProfessorAssignment.query.all()
@@ -281,36 +278,33 @@ def list_assigned():
     return render_template("corrections.html", rows=rows)
 
 
-# PR_2 - correct an answer
-@app.route("/corrections/<int:correction_id>", methods=["GET", "POST"])
+@app.route("/corrections/<uuid:correction_id>", methods=["GET", "POST"])
 def correct(correction_id):
     c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
     if request.method == "POST":
         raw = (request.form.get("grade") or "").strip().replace(",", ".")
         try:
             grade = float(raw)
-            if not (math.isfinite(grade) and grade >= 0):
+            if not (math.isfinite(grade) and 0 <= grade <= MAX_GRADE_PER_QUESTION):
                 raise ValueError
         except ValueError:
-            flash("Grade must be a number of at least 0.", "error")
+            flash("Grade must be a number from 0 to %s." % MAX_GRADE_PER_QUESTION + "", "error")
         else:
             c.grade = grade
             c.evaluated = True
             db.session.commit()
-            flash("Grade %g saved for answer %d (question %d)." % (grade, c.id, c.question_number), "ok")
+            flash("Grade %g saved for answer %s (question %d)." % (grade, c.id, c.question_number), "ok")
             return redirect(url_for("list_assigned"))
     owner = assigned_professor(c, ProfessorAssignment.query.all())
     return render_template("correct.html", c=c, owner=owner)
 
 
-# Page image: the QR codes were already covered when the scan was uploaded
-@app.route("/corrections/<int:correction_id>/image.png")
+@app.route("/corrections/<uuid:correction_id>/image.png")
 def correction_image(correction_id):
     c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
     return send_file(io.BytesIO(c.page_png), mimetype="image/png")
 
 
-# PR_3 - list corrected answers
 @app.route("/corrected")
 def list_corrected():
     owners = ProfessorAssignment.query.all()
@@ -326,8 +320,6 @@ def list_corrected():
     return render_template("corrected.html", rows=rows)
 
 
-# ST_3 - scans and corrections grouped by exam and sheet.
-# The sheets carry no student identity, so every sheet is listed.
 @app.route("/scans")
 def scans():
     exams = {}
