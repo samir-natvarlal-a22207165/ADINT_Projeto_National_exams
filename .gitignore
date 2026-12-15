@@ -10,3 +10,4 @@ test_*.py
 conftest.py
 logs/
 *.log
+.DS_Store
