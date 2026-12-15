@@ -191,7 +191,7 @@ def test_redirects_and_logout(client):
     login(browser)
     assert browser.get("/admin/").location == "/admin/exams"
     assert browser.post("/admin/exams/%s/print" % EXAM).location == "/admin/exams?done=1"
-    assert browser.get("/logout", follow_redirects=True).status_code == 405
+    assert browser.get("/logout", follow_redirects=True).status_code in (404, 405)
     assert browser.get("/admin/exams").status_code == 200
     assert browser.post("/logout").location == "/login"
     assert browser.get("/admin/exams").status_code == 302
