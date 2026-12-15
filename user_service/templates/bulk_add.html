@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Bulk add users</h2>
-<p>CSV columns: <code>name,password,role</code>, optionally <code>id</code> and <code>student_number</code>.
+<p>CSV columns: <code>name,login,password,role</code>, optionally <code>student_number</code> and <code>is_superuser</code>.
   Roles: {{ roles | join(", ") }}.</p>
 <form method="post" enctype="multipart/form-data">
   <input type="file" name="file" accept=".csv,text/csv" required>

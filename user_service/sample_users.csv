@@ -1,7 +1,7 @@
-name,id,student_number,password,role
-Ana Silva,,,pass123,administrator
-Rui Costa,,,pass123,professor
-Marta Reis,,,pass123,professor
-João Pinto,,10001,pass123,student
-Inês Lopes,,10002,pass123,student
-Carlos Matos,,,pass123,exam invigilator
+name,login,password,role,student_number,is_superuser
+Ana Silva,ana.admin,example-only,administrator,,false
+Rui Costa,rui.professor,example-only,professor,,false
+Marta Reis,marta.professor,example-only,professor,,false
+João Pinto,,example-only,student,10001,false
+Inês Lopes,,example-only,student,10002,false
+Carlos Matos,carlos.invigilator,example-only,exam invigilator,,false

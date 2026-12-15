@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Log in</h2>
+<form method="post">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+  <label for="login">Login</label>
+  <input name="login" id="login" autocomplete="username" required>
+  <label for="password">Password</label>
+  <input type="password" name="password" id="password" autocomplete="current-password" required>
+  <p><button type="submit">Log in</button></p>
+</form>
+{% endblock %}

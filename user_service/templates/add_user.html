@@ -5,8 +5,8 @@
   <label for="name">Name</label>
   <input type="text" name="name" id="name" required value="{{ request.form.get('name', '') }}">
 
-  <label for="id">Id</label>
-  <input type="text" name="id" id="id" value="{{ request.form.get('id', '') }}">
+  <label for="login">Login</label>
+  <input type="text" name="login" id="login" value="{{ request.form.get('login', '') }}">
 
   <label for="student_number">Student number</label>
   <input type="text" name="student_number" id="student_number" value="{{ request.form.get('student_number', '') }}">
@@ -20,6 +20,8 @@
     <option value="{{ r }}" {% if r==request.form.get('role') %}selected{% endif %}>{{ r }}</option>
     {% endfor %}
   </select>
+
+  <label><input type="checkbox" name="is_superuser" value="true" {% if request.form.get('is_superuser') %}checked{% endif %}> Superuser</label>
 
   <p><button type="submit">Add user</button></p>
 </form>

@@ -3,17 +3,20 @@
 <h2>Users</h2>
 <form method="get">
   <label for="role">Filter by role</label>
-  <select name="role" id="role" onchange="this.form.submit()">
+  <select name="role" id="role">
     <option value="">all</option>
     {% for r in roles %}
     <option value="{{ r }}" {% if r==selected %}selected{% endif %}>{{ r }}</option>
     {% endfor %}
   </select>
+  <button type="submit">Filter</button>
 </form>
 <table>
   <thead>
     <tr>
       <th>Id</th>
+      <th>Login</th>
+      <th>Superuser</th>
       <th>Student number</th>
       <th>Name</th>
       <th>Role</th>
@@ -23,13 +26,15 @@
     {% for u in users %}
     <tr>
       <td>{{ u.id }}</td>
+      <td>{{ u.login }}</td>
+      <td>{{ "yes" if u.is_superuser else "no" }}</td>
       <td>{{ u.student_number if u.student_number is not none else '' }}</td>
       <td>{{ u.name }}</td>
       <td>{{ u.role }}</td>
     </tr>
     {% else %}
     <tr>
-      <td colspan="4">No users yet.</td>
+      <td colspan="6">No users yet.</td>
     </tr>
     {% endfor %}
   </tbody>
