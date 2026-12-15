@@ -25,19 +25,19 @@ Ports: user 5001 · admin 5002 · printing 5003 · correction 5004 · grades 500
 
 ## D – Missing functionality and validations in existing services
 User service
-- [ ] Decide identifier type (study the theory: sequential ints are guessable)
+- [ ] ~~Decide identifier type (study the theory: sequential ints are guessable)~~
 Admin service
-- [ ] Validate student ids against the User service when enrolling; dropdowns/forms with real values
-- [ ] Filter `/students` by `X-User-Id` for students (hide the student picker)
-- [ ] REST: exams, enrolled students, counts for the dashboard
+- [ ] ~~Validate student ids against the User service when enrolling; dropdowns/forms with real values~~
+- [ ] ~~Filter `/students` by `X-User-Id` for students (hide the student picker)~~
+- [ ] ~~REST: exams, enrolled students, counts for the dashboard~~
 Printing service
 - [ ] Keep XML-RPC; REST read endpoints for sheets/exam membership
-- [ ] Decide what to do with `student_id` / `invigilator_id` columns (presence service now owns that)
+- [ ] ~~Decide what to do with `student_id` / `invigilator_id` columns (presence service now owns that)~~
 Correction service
-- [ ] Assign professors: check exam (Admin) and professor (User, role) exist
-- [ ] Upload: check number of pages, missing pages, sheets belong to the exam (Printing), repeated sheets
-- [ ] Filter assigned / corrected lists by `X-User-Id` for professors (today every professor sees everything)
-- [ ] Define what repeating "distribute to professors" / "order printing" does (update or ignore, with a clear message)
+- [ ] ~~Assign professors: check exam (Admin) and professor (User, role) exist~~
+- [ ] ~~Upload: check number of pages, missing pages, sheets belong to the exam (Printing), repeated sheets~~
+- [ ] ~~Filter assigned / corrected lists by `X-User-Id` for professors (today every professor sees everything)~~
+- [ ] ~~Define what repeating "distribute to professors" / "order printing" does (update or ignore, with a clear message)~~
 - [ ] Push question grades to the Grades service (REST)
 - [ ] REST: PDF/page status per exam (dashboard), page image for a sheet (ST_3)
 Grades service (port 5005, new)
@@ -49,9 +49,9 @@ Grades service (port 5005, new)
 - [ ] Table per exam: enrolled · attended · PDFs inserted · PDFs with missing pages · corrected exams
 
 ## F – Log service (port 5007)
-- [ ] Flask app writing a text file: client, server, endpoint, user, resource
-- [ ] `POST /api/logs` (what the proxy hook already sends)
-- [ ] Log browser->proxy, proxy HTTP access, and REST calls between services
+- [ ] ~~Flask app writing a text file: client, server, endpoint, user, resource~~
+- [ ] ~~`POST /api/logs` (what the proxy hook already sends)~~
+- [ ] ~~Log browser->proxy, proxy HTTP access, and REST calls between services~~
 
 ## Delivery
 - [ ] Revisit Part 1 simplifications and fix what is now wrong
