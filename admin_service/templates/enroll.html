@@ -4,7 +4,7 @@
 {% if exam.printing_ordered %}
 <p>Printing ordered: enrollments are locked.</p>
 {% else %}
-<p>CSV column: <code>student_id</code>.</p>
+<p>CSV column: <code>student_number</code>.</p>
 <form method="post" enctype="multipart/form-data">
   <input type="file" name="file" accept=".csv,text/csv" required>
   <p><button type="submit">Upload</button></p>
@@ -22,6 +22,6 @@
 {% endif %}
 
 <h3>Currently enrolled ({{ exam.enrollments | length }})</h3>
-<p>{% for en in exam.enrollments | sort(attribute='student_id') %}{{ en.student_id }}{% if not loop.last %}, {% endif %}{% else %}nobody yet{% endfor %}</p>
+<p>{% for en in exam.enrollments | sort(attribute='student_id') %}{{ en.student_number }}{% if not loop.last %}, {% endif %}{% else %}nobody yet{% endfor %}</p>
 <p><a href="{{ url_for('list_exams') }}">Back to exams</a></p>
 {% endblock %}
