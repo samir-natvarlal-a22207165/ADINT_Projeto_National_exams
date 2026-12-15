@@ -1,10 +1,10 @@
 import os
 import xmlrpc.client
-
-import requests
 from datetime import date, datetime
 
-from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
+import requests
+
+from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, url_for
 
 from models import Enrollment, Exam, db
 from tracing import init_tracing, logged_request, logged_xmlrpc, standard_headers
@@ -12,7 +12,9 @@ from utils import UUIDConverter, parse_positive_int, parse_uuid, read_csv_upload
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 
-PRINTING_URL = os.environ.get("PRINTING_URL", "http://127.0.0.1:5003")
+PRINTING_URL = os.environ.get("PRINTING_URL", "http://127.0.0.1:5003").rstrip("/")
+CORRECTION_URL = os.environ.get("CORRECTION_URL", "http://127.0.0.1:5004").rstrip("/")
+PRESENCE_URL = os.environ.get("PRESENCE_URL", "http://127.0.0.1:5006").rstrip("/")
 
 app = Flask(__name__)
 app.url_map.converters["uuid"] = UUIDConverter
@@ -224,6 +226,92 @@ def api_exam_sheets(exam_id):
         return jsonify(response.json())
     except (requests.RequestException, ValueError):
         return jsonify(error="The printing service is not available"), 502
+
+
+def printing_get(path):
+    response = logged_request("GET", PRINTING_URL + path, "printing")
+    if response.status_code == 404:
+        abort(404)
+    if response.status_code != 200:
+        raise ValueError("The printing service is not available")
+    return response
+
+
+@app.route("/sheets")
+def printed_exams():
+    jobs = []
+    try:
+        jobs = printing_get("/api/exams").json()
+        if not isinstance(jobs, list):
+            raise ValueError
+    except (requests.RequestException, ValueError):
+        jobs = []
+        flash("The printing service is not available", "error")
+    return render_template("printed_exams.html", jobs=jobs)
+
+
+@app.route("/exams/<uuid:exam_id>/sheets")
+def printed_sheets(exam_id):
+    try:
+        sheets = printing_get("/api/exams/%s/sheets" % exam_id).json()
+        if not isinstance(sheets, list):
+            raise ValueError
+    except (requests.RequestException, ValueError):
+        return render_template("error.html", message="The printing service is not available"), 502
+    return render_template("sheets.html", exam_id=exam_id, sheets=sheets)
+
+
+@app.route("/exams/<uuid:exam_id>/sheets.pdf")
+def download_sheets(exam_id):
+    try:
+        upstream = printing_get("/api/exams/%s/sheets.pdf" % exam_id)
+    except (requests.RequestException, ValueError):
+        return render_template("error.html", message="The printing service is not available"), 502
+    response = Response(upstream.content, mimetype="application/pdf")
+    if "Content-Disposition" in upstream.headers:
+        response.headers["Content-Disposition"] = upstream.headers["Content-Disposition"]
+    return response
+
+
+def read_statistics(base_url, component, fields):
+    try:
+        response = logged_request("GET", base_url + "/api/exam-stats", component)
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        if not isinstance(data, dict) or not isinstance(data.get("exams"), list):
+            return None
+        exams = {}
+        for entry in data["exams"]:
+            if not isinstance(entry, dict):
+                return None
+            exam_id = parse_uuid(entry.get("exam_id"), "exam_id")
+            if any(type(entry.get(field)) is not int or entry[field] < 0 for field in fields):
+                return None
+            exams[exam_id] = entry
+        return exams
+    except (requests.RequestException, ValueError):
+        return None
+
+
+@app.route("/dashboard")
+def dashboard():
+    fields = ("pdfs_complete", "pdfs_incomplete", "sheets_received", "sheets_corrected")
+    correction = read_statistics(CORRECTION_URL, "correction", fields)
+    presence = read_statistics(PRESENCE_URL, "presence", ("attended",))
+    unavailable = [name for name, result in (("correction", correction), ("presence", presence)) if result is None]
+    rows = []
+    for exam in Exam.query.order_by(Exam.date, Exam.id).all():
+        row = {"exam": exam, "attended": "n/a", "pdfs_complete": "n/a", "pdfs_incomplete": "n/a", "corrected": "n/a"}
+        if presence is not None:
+            row["attended"] = presence.get(exam.id, {}).get("attended", 0)
+        if correction is not None:
+            stats = correction.get(exam.id, dict.fromkeys(fields, 0))
+            row["pdfs_complete"], row["pdfs_incomplete"] = stats["pdfs_complete"], stats["pdfs_incomplete"]
+            x, y = stats["sheets_corrected"], stats["sheets_received"]
+            row["corrected"] = "%d / %d%s" % (x, y, " (complete)" if x == y and y > 0 else "")
+        rows.append(row)
+    return render_template("dashboard.html", rows=rows, unavailable=unavailable)
 
 
 @app.errorhandler(404)

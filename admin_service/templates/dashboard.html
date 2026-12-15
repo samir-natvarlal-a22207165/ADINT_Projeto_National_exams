@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Dashboard</h2>
+{% for service in unavailable %}<p>The {{ service }} service could not be read.</p>{% endfor %}
+<table>
+  <thead><tr><th>Exam</th><th>Enrolled students</th><th>Students that attended</th><th>PDFs with all pages</th><th>PDFs with missing pages</th><th>Corrected exams</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr><td>{{ row.exam.course }} ({{ row.exam.date }})</td><td>{{ row.exam.enrollments|length }}</td>
+  <td>{{ row.attended }}</td><td>{{ row.pdfs_complete }}</td><td>{{ row.pdfs_incomplete }}</td><td>{{ row.corrected }}</td></tr>
+  {% else %}<tr><td colspan="6">No exams scheduled yet.</td></tr>{% endfor %}
+  </tbody>
+</table>
+{% endblock %}
