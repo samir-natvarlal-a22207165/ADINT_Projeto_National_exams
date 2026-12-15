@@ -5,7 +5,8 @@ from datetime import datetime
 
 import requests
 
-from flask import Flask, flash, redirect, render_template, request, send_file, url_for
+from flask import Flask, flash, g, jsonify, redirect, render_template, request, send_file, url_for
+from sqlalchemy import and_
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
@@ -16,8 +17,6 @@ from utils import UUIDConverter, parse_positive_int, parse_uuid
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 ADMIN_URL = os.environ.get("ADMIN_URL", "http://127.0.0.1:5002").rstrip("/")
-
-UPLOADER_PLACEHOLDER = "unknown"
 
 
 app = Flask(__name__)
@@ -41,13 +40,18 @@ def file_too_large(error):
 
 def admin_get(path):
     try:
-        response = logged_request("GET", ADMIN_URL + path, "admin", timeout=30, allow_redirects=False)
-        if response.status_code == 404:
-            raise ValueError("exam does not exist")
-        if response.status_code != 200:
-            raise ValueError("The admin service is not available")
+        response = logged_request("GET", ADMIN_URL + path, "admin")
+    except requests.RequestException:
+        raise ValueError("The admin service is not available")
+    if response.status_code == 404:
+        if path.endswith("/sheets"):
+            return []
+        raise ValueError("exam does not exist")
+    if response.status_code != 200:
+        raise ValueError("The admin service is not available")
+    try:
         return response.json()
-    except (requests.RequestException, requests.exceptions.JSONDecodeError):
+    except ValueError:
         raise ValueError("The admin service is not available")
 
 
@@ -112,20 +116,27 @@ def assignments():
     return render_template("assignments.html", assignments=rows, questions=range(1, QUESTIONS + 1), exams=exams)
 
 
-def read_upload(data):
-    """Split a scan into sheets.
-
-    Returns (sheets, warnings): sheets is a list of
-    (sheet_id, [png_question_1 .. png_question_4]) and warnings lists the sheets
-    that were skipped. Raises ScanError if the PDF is unusable.
-    """
+def read_upload(data, exam_id):
+    result = split_scan(data)
+    if result.incomplete_reason:
+        return [], [], result.incomplete_reason
+    printed = admin_get("/api/exams/%s/sheets" % exam_id)
+    try:
+        if not isinstance(printed, list):
+            raise ValueError
+        printed = {parse_uuid(value, "sheet identifier") for value in printed}
+    except ValueError:
+        raise ValueError("The admin service is not available")
     warnings, sheets, seen = [], [], {}
-    for position, value, pngs in split_scan(data):
+    for position, value, pngs in result:
         try:
             sheet_id = parse_uuid(value, "sheet identifier")
         except ValueError:
             warnings.append("Sheet %d of the PDF was skipped: its QR code ('%s') is not a sheet identifier."
                             % (position, value[:40]))
+            continue
+        if sheet_id not in printed:
+            warnings.append("Sheet %d of the PDF was skipped: it does not belong to the selected exam" % position)
             continue
         if sheet_id in seen:
             warnings.append("Sheet %d of the PDF was skipped: sheet %s already appears as sheet %d of the same PDF."
@@ -133,7 +144,7 @@ def read_upload(data):
         else:
             seen[sheet_id] = position
             sheets.append((sheet_id, pngs))
-    return sheets, warnings
+    return sheets, warnings, None
 
 
 def find_conflicts(sheets):
@@ -173,7 +184,7 @@ def stored_name(original):
     name = secure_filename(original or "") or "scan.pdf"
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
-    return "%s_user-%s_%s" % (datetime.now().strftime("%Y%m%d-%H%M%S"), UPLOADER_PLACEHOLDER, name)
+    return "%s_user-%s_%s" % (datetime.now().strftime("%Y%m%d-%H%M%S"), parse_uuid(request.headers.get("X-User-Id"), "uploader identifier"), name)
 
 
 @app.route("/upload", methods=["GET", "POST"])
@@ -194,17 +205,26 @@ def upload_scan():
             data = file.read()
             if not data:
                 raise InvalidPdfError("The file is empty.")
-            sheets, warnings = read_upload(data)
+            sheets, warnings, incomplete_reason = read_upload(data, exam_id)
+            filename = stored_name(file.filename)
         except ValueError as e:
             flash(str(e), "error")
         else:
             for warning in warnings:
                 flash(warning, "warning")
+            if incomplete_reason:
+                pdf = ExamCorrectionPdf(exam_id=exam_id, course=course, exam_date=exam_date,
+                                        filename=filename, pdf_file=data, confirmed=True,
+                                        complete=False, incomplete_reason=incomplete_reason)
+                db.session.add(pdf)
+                db.session.commit()
+                flash("The PDF was saved as incomplete: " + incomplete_reason, "warning")
+                return redirect(url_for("upload_scan"))
             if not sheets:
                 flash("No sheet of the PDF could be used, nothing was saved.", "error")
             else:
                 pdf = ExamCorrectionPdf(
-                    exam_id=exam_id, course=course, exam_date=exam_date, filename=stored_name(file.filename), pdf_file=data
+                    exam_id=exam_id, course=course, exam_date=exam_date, filename=filename, pdf_file=data, complete=True
                 )
                 db.session.add(pdf)
                 conflicts = find_conflicts(sheets)
@@ -237,8 +257,12 @@ def confirm_upload(pdf_id):
         flash("That upload was already confirmed.", "error")
         return redirect(url_for("upload_scan"))
     try:
-        sheets, _ = read_upload(pdf.pdf_file)
-    except ScanError as e:
+        sheets, warnings, incomplete_reason = read_upload(pdf.pdf_file, pdf.exam_id)
+        if incomplete_reason or not sheets:
+            raise ValueError(incomplete_reason or "No sheet of the PDF could be used, nothing was saved.")
+        for warning in warnings:
+            flash(warning, "warning")
+    except ValueError as e:
         flash(str(e), "error")
         return redirect(url_for("upload_scan"))
     if request.method == "POST":
@@ -269,20 +293,32 @@ def upload_original(pdf_id):
     return send_file(io.BytesIO(pdf.pdf_file), mimetype="application/pdf", download_name=pdf.filename)
 
 
+def owned_corrections():
+    return QuestionCorrection.query.join(ProfessorAssignment, and_(
+        ProfessorAssignment.exam_id == QuestionCorrection.exam_id,
+        ProfessorAssignment.question_number == QuestionCorrection.question_number
+    )).filter(ProfessorAssignment.professor_id == g.user_id,
+              g.user_role == "professor").order_by(QuestionCorrection.exam_date, QuestionCorrection.exam_id,
+                                                  QuestionCorrection.question_number, QuestionCorrection.id)
+
+
+def owns_answer(answer):
+    return g.user_role == "professor" and g.user_id is not None and ProfessorAssignment.query.filter_by(
+        exam_id=answer.exam_id, question_number=answer.question_number, professor_id=g.user_id).first() is not None
+
+
 @app.route("/corrections")
 def list_assigned():
-    owners = ProfessorAssignment.query.all()
-    rows = []
-    for c in QuestionCorrection.query.order_by(
-        QuestionCorrection.exam_id, QuestionCorrection.course, QuestionCorrection.question_number, QuestionCorrection.id
-    ).all():
-        rows.append((c, assigned_professor(c, owners)))
+    owners = ProfessorAssignment.query.filter_by(professor_id=g.user_id).all()
+    rows = [(answer, assigned_professor(answer, owners)) for answer in owned_corrections().all()]
     return render_template("corrections.html", rows=rows)
 
 
 @app.route("/corrections/<uuid:correction_id>", methods=["GET", "POST"])
 def correct(correction_id):
     c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
+    if not owns_answer(c):
+        return render_template("forbidden.html"), 403
     if request.method == "POST":
         raw = (request.form.get("grade") or "").strip().replace(",", ".")
         try:
@@ -290,7 +326,7 @@ def correct(correction_id):
             if not (math.isfinite(grade) and 0 <= grade <= MAX_GRADE_PER_QUESTION):
                 raise ValueError
         except ValueError:
-            flash("Grade must be a number from 0 to %s." % MAX_GRADE_PER_QUESTION + "", "error")
+            flash("Grade must be a number from 0 to %s." % MAX_GRADE_PER_QUESTION, "error")
         else:
             c.grade = grade
             c.evaluated = True
@@ -304,22 +340,41 @@ def correct(correction_id):
 @app.route("/corrections/<uuid:correction_id>/image.png")
 def correction_image(correction_id):
     c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
+    if not owns_answer(c):
+        return render_template("forbidden.html"), 403
     return send_file(io.BytesIO(c.page_png), mimetype="image/png")
 
 
 @app.route("/corrected")
 def list_corrected():
-    owners = ProfessorAssignment.query.all()
-    rows = []
-    for c in (
-        QuestionCorrection.query.filter(QuestionCorrection.evaluated.is_(True))
-        .order_by(
-            QuestionCorrection.exam_id, QuestionCorrection.course, QuestionCorrection.question_number, QuestionCorrection.id
-        )
-        .all()
-    ):
-        rows.append((c, assigned_professor(c, owners)))
+    owners = ProfessorAssignment.query.filter_by(professor_id=g.user_id).all()
+    rows = [(answer, assigned_professor(answer, owners)) for answer in
+            owned_corrections().filter(QuestionCorrection.evaluated.is_(True)).all()]
     return render_template("corrected.html", rows=rows)
+
+
+@app.route("/api/exam-stats")
+def exam_stats():
+    exams = {}
+    for pdf in ExamCorrectionPdf.query.filter_by(confirmed=True).all():
+        entry = exams.setdefault(pdf.exam_id, {"exam_id": pdf.exam_id, "pdfs_complete": 0,
+                                              "pdfs_incomplete": 0, "sheets_received": 0, "sheets_corrected": 0})
+        entry["pdfs_complete" if pdf.complete else "pdfs_incomplete"] += 1
+    sheets = {}
+    for answer in QuestionCorrection.query.join(ExamCorrectionPdf).filter(ExamCorrectionPdf.confirmed.is_(True)).all():
+        sheets.setdefault((answer.exam_id, answer.sheet_id), {})[answer.question_number] = answer.evaluated
+    for (exam_id, sheet_id), questions in sheets.items():
+        exams[exam_id]["sheets_received"] += 1
+        if set(questions) == set(range(1, QUESTIONS + 1)) and all(questions.values()):
+            exams[exam_id]["sheets_corrected"] += 1
+    return jsonify(exams=[exams[exam_id] for exam_id in sorted(exams)])
+
+
+@app.errorhandler(404)
+def not_found(error):
+    if request.path.startswith("/api/"):
+        return jsonify(error="not found"), 404
+    return error
 
 
 @app.route("/scans")

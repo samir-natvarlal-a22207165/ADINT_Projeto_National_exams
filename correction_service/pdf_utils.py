@@ -10,8 +10,6 @@ import pymupdf
 from process_student_answers import cover_qr_codes_with_gray_squares, split_pdf_into_pages
 
 QUESTIONS = 4
-# Each resolution sheet has an instructions page (discarded) followed by one
-# page per question: pages 2-5 of the sheet are questions 1-4.
 SHEET_PAGES = QUESTIONS + 1
 
 
@@ -20,21 +18,23 @@ class ScanError(ValueError):
 
 
 class InvalidPdfError(ScanError):
-    """Not a PDF, damaged, encrypted, empty or with a wrong number of pages."""
+    """not a readable, unencrypted, nonempty pdf."""
 
 
-class QrNotFoundError(ScanError):
-    """One or more sheets have no readable QR code."""
+class ScanResult(list):
+    def __init__(self, sheets=(), incomplete_reason=None):
+        super().__init__(sheets)
+        self.incomplete_reason = incomplete_reason
 
 
 def corner_clips(rect):
     """Areas of a page where the QR code is searched, clockwise from the top left."""
     width, height = rect.width * 0.25, rect.height * 0.18
     return [
-        pymupdf.Rect(rect.x0, rect.y0, rect.x0 + width, rect.y0 + height),  # top left
-        pymupdf.Rect(rect.x1 - width, rect.y0, rect.x1, rect.y0 + height),  # top right
-        pymupdf.Rect(rect.x1 - width, rect.y1 - height, rect.x1, rect.y1),  # bottom right
-        pymupdf.Rect(rect.x0, rect.y1 - height, rect.x0 + width, rect.y1),  # bottom left
+        pymupdf.Rect(rect.x0, rect.y0, rect.x0 + width, rect.y0 + height),
+        pymupdf.Rect(rect.x1 - width, rect.y0, rect.x1, rect.y0 + height),
+        pymupdf.Rect(rect.x1 - width, rect.y1 - height, rect.x1, rect.y1),
+        pymupdf.Rect(rect.x0, rect.y1 - height, rect.x0 + width, rect.y1),
     ]
 
 
@@ -77,18 +77,7 @@ def page_png(page_document):
 
 
 def split_scan(data):
-    """Split a scanned PDF into resolution sheets.
-
-    The PDF may hold one or more sheets, one after the other and in order, with
-    SHEET_PAGES pages each. Returns a list with one
-    (position, qr_value, [png_question_1, ..., png_question_4]) per sheet, where
-    position (1-based) is the place of the sheet in the PDF and qr_value the
-    text of its QR code. The instructions page is dropped, and the QR codes are
-    covered in the PNG images.
-
-    Raises InvalidPdfError if the file is not a usable PDF and QrNotFoundError
-    (listing every sheet) if some sheet has no readable QR code.
-    """
+    """return sheet blocks and any incomplete reason; reject unreadable pdfs."""
     try:
         document = pymupdf.open(stream=data, filetype="pdf")
     except Exception:
@@ -98,8 +87,10 @@ def split_scan(data):
     try:
         if document.needs_pass or document.is_encrypted:
             raise InvalidPdfError("The PDF is encrypted or password protected.")
-        if document.page_count == 0 or document.page_count % SHEET_PAGES:
-            raise InvalidPdfError(
+        if document.page_count == 0:
+            raise InvalidPdfError("The PDF is empty.")
+        if document.page_count % SHEET_PAGES:
+            return ScanResult(incomplete_reason=
                 "The PDF has %d page(s); it must be a multiple of %d (one block of %d pages per resolution sheet)."
                 % (document.page_count, SHEET_PAGES, SHEET_PAGES)
             )
@@ -115,8 +106,8 @@ def split_scan(data):
             else:
                 sheets.append((position, value, sheet_pages[1:]))
         if missing:
-            raise QrNotFoundError(
-                "No readable QR code on sheet(s) %s of the PDF (pages %s). Rescan them and upload again; nothing was saved."
+            return ScanResult(incomplete_reason=
+                "No readable QR code on sheet(s) %s of the PDF (pages %s). The PDF was saved as incomplete."
                 % (
                     ", ".join(str(p) for p in missing),
                     ", ".join("%d-%d" % ((p - 1) * SHEET_PAGES + 1, p * SHEET_PAGES) for p in missing),
@@ -127,7 +118,7 @@ def split_scan(data):
         for position, value, question_pages in sheets:
             cover_qr_codes_with_gray_squares(question_pages)
             result.append((position, value, [page_png(q) for q in question_pages]))
-        return result
+        return ScanResult(result)
     except ScanError:
         raise
     except Exception as e:

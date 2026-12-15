@@ -23,7 +23,7 @@
     <tr>
       <td>{{ pdf.id }}</td><td>{{ pdf.exam_label }}</td><td>{{ pdf.filename }}</td>
       <td>{{ sheets }}</td><td>{{ pdf.uploaded_at.strftime('%Y-%m-%d %H:%M') }}</td>
-      <td>{% if pdf.confirmed %}saved{% else %}<a href="{{ url_for('confirm_upload', pdf_id=pdf.id) }}">waiting for confirmation</a>{% endif %}</td>
+      <td>{% if not pdf.complete %}incomplete: {{ pdf.incomplete_reason }}{% elif pdf.confirmed %}complete{% else %}<a href="{{ url_for('confirm_upload', pdf_id=pdf.id) }}">waiting for confirmation</a>{% endif %}</td>
       <td><a href="{{ url_for('upload_original', pdf_id=pdf.id) }}">Original PDF</a></td>
     </tr>
   {% else %}
