@@ -22,6 +22,7 @@ def service(request, monkeypatch, tmp_path):
 
     monkeypatch.setattr(SQLAlchemy, "init_app", init_app)
     module = importlib.import_module("app")
+    module.app.config["TESTING"] = True
     if "tracing" in sys.modules:
         monkeypatch.setattr(sys.modules["tracing"], "post_record", lambda record: None)
     yield module

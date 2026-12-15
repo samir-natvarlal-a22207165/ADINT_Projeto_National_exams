@@ -1,3 +1,5 @@
+import csv
+import io
 import os
 import re
 from urllib.parse import quote, urlsplit
@@ -5,7 +7,7 @@ from urllib.parse import quote, urlsplit
 import requests
 from flask import Flask, Response, flash, jsonify, redirect, render_template, request, session, url_for
 
-from config import ACCESS, LOG_URL, MENU, SERVICES, USER_URL
+from config import ACCESS, LOG_URL, MENU, SERVICES, USER_URL, VALIDATORS
 
 app = Flask(__name__, static_folder=None)
 app.config.update(
@@ -17,6 +19,7 @@ app.config.update(
 )
 
 TIMEOUT = 30
+INTERNAL_KEY = os.environ.get("INTERNAL_KEY", "dev-internal-key")
 
 # Only these request headers reach the services. Everything else (in particular any
 # X-User-* sent by the browser) is dropped, so an identity can not be faked.
@@ -86,7 +89,8 @@ def error_page(status, title, message):
 def authenticate(login, password):
     """Ask the User service to validate the credentials. Returns (user dict, error message)."""
     try:
-        r = requests.post(USER_URL + "/api/login", json={"login": login, "password": password}, timeout=TIMEOUT)
+        r = requests.request("POST", USER_URL + "/api/login", json={"login": login, "password": password},
+                             headers={"X-Internal-Key": INTERNAL_KEY}, timeout=TIMEOUT)
     except requests.RequestException:
         return None, "The User service is not available, try again later."
     if r.status_code == 401:
@@ -174,6 +178,77 @@ def scope_cookie(cookie, service):
     return "%s; Path=/%s" % (cookie, service)
 
 
+def user_lookup(params):
+    try:
+        response = requests.request("GET", USER_URL + "/api/users", params=params, headers={"X-Internal-Key": INTERNAL_KEY}, timeout=TIMEOUT,
+                                    allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError("The user service could not validate the request")
+        users = response.json()
+        if not isinstance(users, list):
+            raise ValueError("The user service could not validate the request")
+        return users
+    except (requests.RequestException, requests.exceptions.JSONDecodeError):
+        raise ValueError("The user service is not available")
+
+
+def rebuilt_body(exclude=()):
+    data = [(key, value) for key, value in request.form.items(multi=True) if key not in exclude]
+    files = [(key, (file.filename, file.stream, file.mimetype))
+             for key, file in request.files.items(multi=True) if key not in exclude]
+    return data, files
+
+
+def validate_enrollment():
+    file = request.files.get("file")
+    if not file or not file.filename:
+        raise ValueError("Choose a CSV file.")
+    try:
+        reader = csv.DictReader(io.StringIO(file.read().decode("utf-8-sig")))
+        reader.fieldnames = [(field or "").strip().lower() for field in reader.fieldnames or []]
+        if "student_number" not in reader.fieldnames:
+            raise ValueError("Missing CSV column: student_number")
+        numbers, errors = [], []
+        for line, row in enumerate(reader, 2):
+            value = (row.get("student_number") or "").strip()
+            if not value.isdecimal() or not 0 < int(value) <= 2147483647:
+                errors.append("line %d: invalid student number '%s'" % (line, value))
+            else:
+                numbers.append(int(value))
+    except (UnicodeDecodeError, csv.Error):
+        raise ValueError("File must be a readable UTF-8 CSV.")
+    students = {}
+    distinct = list(dict.fromkeys(numbers))
+    for offset in range(0, len(distinct), 500):
+        for user in user_lookup({"student_numbers": ",".join(map(str, distinct[offset:offset+500]))}):
+            if user.get("role") == "student":
+                students[user["student_number"]] = user
+    errors.extend("Unknown student number: %d" % number for number in distinct if number not in students)
+    if errors:
+        raise ValueError("; ".join(errors[:20]))
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["student_id", "student_number"])
+    for number in distinct:
+        writer.writerow([students[number]["id"], number])
+    data, files = rebuilt_body(exclude=("file",))
+    files.append(("file", ("students.csv", output.getvalue().encode("utf-8"), "text/csv")))
+    return data, files
+
+
+def validate_professor():
+    login = request.form.get("professor_login", "").strip().lower()
+    users = user_lookup({"login": login}) if login else []
+    if not users:
+        raise ValueError("Unknown professor login")
+    professor = users[0]
+    if professor.get("role") != "professor":
+        raise ValueError("That user is not a professor")
+    data, files = rebuilt_body(exclude=("professor_login", "professor_id", "professor_name"))
+    data.extend([("professor_id", professor["id"]), ("professor_name", professor["name"])])
+    return data, files
+
+
 @app.route("/<service>/", defaults={"path": ""}, methods=["GET", "POST"])
 @app.route("/<service>/<path:path>", methods=["GET", "POST"])
 def forward(service, path):
@@ -193,10 +268,24 @@ def forward(service, path):
     params = request.args.items(multi=True)
     if user["role"] == "student" and service == "admin" and service_path == "/students":
         # a student only sees their own enrollments
-        params = [("by", "id"), ("student_typed", str(user["id"]))]
+        params = [("student_id", user["id"])]
+
+    data, files = request.get_data(), None
+    rebuilt = False
+    for rule_service, pattern, method, validator in VALIDATORS:
+        if rule_service == service and request.method == method and re.fullmatch(pattern, service_path):
+            try:
+                data, files = globals()[validator]()
+            except ValueError as error:
+                return error_page(400, "Invalid request", str(error))
+            rebuilt = True
+            break
 
     headers = {h: request.headers[h] for h in FORWARD_HEADERS if h in request.headers}
+    if rebuilt:
+        headers.pop("Content-Type", None)
     headers.update({
+        "X-Internal-Key": INTERNAL_KEY,
         "X-User-Id": str(user["id"]),
         "X-User-Role": user["role"],
         "X-User-Name": quote(user["name"]),
@@ -211,7 +300,8 @@ def forward(service, path):
             request.method,
             SERVICES[service] + service_path,
             params=list(params),
-            data=request.get_data(),
+            data=data,
+            files=files,
             headers=headers,
             cookies=cookies,
             allow_redirects=False,  # redirects must go through the proxy too

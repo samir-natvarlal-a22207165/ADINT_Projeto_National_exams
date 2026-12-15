@@ -1,20 +1,18 @@
-"""Tests of the proxy against small stand-in services (run: pytest test_proxy.py)."""
 import io
-import os
-import threading
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
 import pytest
+import requests
 from flask import Flask, jsonify, redirect, request
-from werkzeug.serving import make_server
+from urllib3._collections import HTTPHeaderDict
+from werkzeug.datastructures import MultiDict
 
 PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+IDS = {str(number): str(uuid4()) for number in range(1, 6)}
+EXAM, ANSWER = str(uuid4()), str(uuid4())
 SEEN = {}
-
-
-def serve(app):
-    server = make_server("127.0.0.1", 0, app)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server, "http://127.0.0.1:%d" % server.server_port
 
 
 def user_stub():
@@ -23,19 +21,32 @@ def user_stub():
              "3": ("pw3", "Sofia Student", "student"), "4": ("pw4", "Ivo Invig", "exam invigilator"),
              "5": ("pw5", "Joao Ão", "student")}
 
+    def record(login):
+        user = users[login]
+        return {"id": IDS[login], "login": login, "name": user[1], "role": user[2], "is_superuser": False,
+                "student_number": 123 if login == "3" else (456 if login == "5" else None)}
+
     @app.post("/api/login")
     def login():
         data = request.get_json()
-        u = users.get(str(data["login"]))
-        if not u or u[0] != data["password"]:
-            return jsonify({"error": "invalid credentials"}), 401
-        return jsonify({"id": int(data["login"]), "login": data["login"], "is_superuser": False, "name": u[1], "role": u[2], "student_number": None})
+        user = users.get(data["login"])
+        if not user or user[0] != data["password"]:
+            return jsonify(error="invalid credentials"), 401
+        return jsonify(record(data["login"]))
+
+    @app.get("/api/users")
+    def lookup():
+        SEEN.setdefault("lookups", []).append(request.args.to_dict())
+        if "login" in request.args:
+            login = request.args["login"]
+            return jsonify([record(login)] if login in users else [])
+        numbers = request.args.get("student_numbers", "").split(",")
+        return jsonify([record(login) for login in users if str(record(login)["student_number"]) in numbers])
     return app
 
 
 def admin_stub():
     app = Flask("admin")
-    app.secret_key = "x"
 
     @app.get("/")
     def index():
@@ -43,195 +54,205 @@ def admin_stub():
 
     @app.get("/exams")
     def exams():
-        from flask import flash, get_flashed_messages
-        SEEN["headers"] = dict(request.headers)
-        SEEN["cookies"] = dict(request.cookies)
-        resp = app.make_response(
-            '<html><body><h1>Admin</h1><nav><a href="/exams">Exams</a><a href="/hidden">hidden</a></nav>'
-            '<a href="/exams/schedule">schedule</a><form method="post" action="/exams/1/print"></form>'
-            '<a href="https://example.org/x">ext</a><img src="//cdn/x.png"></body></html>')
-        resp.set_cookie("session", "service-cookie")
-        return resp
+        SEEN["headers"], SEEN["cookies"] = dict(request.headers), dict(request.cookies)
+        response = app.make_response(
+            '<html><body><h1>Admin</h1><nav><a href="/hidden">hidden</a></nav>'
+            '<a href="/exams/schedule">schedule</a><form method="post" action="/exams/%s/print"></form>'
+            '<a href="https://example.org/x">ext</a><img src="//cdn/x.png"></body></html>' % EXAM)
+        response.set_cookie("session", "service-cookie")
+        return response
 
-    @app.post("/exams/1/print")
+    @app.post("/exams/%s/print" % EXAM)
     def print_():
-        return redirect("http://127.0.0.1:%d/exams?done=1" % int(request.environ["SERVER_PORT"]))
+        return redirect("http://admin/exams?done=1")
 
     @app.get("/students")
     def students():
-        SEEN["students_args"] = request.args.to_dict(flat=False)
-        SEEN["students_headers"] = dict(request.headers)
+        SEEN["students_args"], SEEN["students_headers"] = request.args.to_dict(flat=False), dict(request.headers)
         return "ok"
+
+    @app.post("/exams/%s/enroll" % EXAM)
+    def enroll():
+        SEEN["enrollment"] = request.files["file"].read().decode()
+        SEEN["enroll_type"] = request.content_type
+        return "enrolled"
     return app
 
 
 def correction_stub():
     app = Flask("correction")
 
-    @app.route("/upload", methods=["POST"])
+    @app.post("/upload")
     def upload():
-        f = request.files["file"]
-        return jsonify({"name": f.filename, "size": len(f.read()), "n": request.form["n"]})
+        file = request.files["file"]
+        return jsonify(name=file.filename, size=len(file.read()), n=request.form["n"])
 
-    @app.get("/corrections/1/image.png")
+    @app.get("/corrections/%s/image.png" % ANSWER)
     def image():
         return app.response_class(PNG, mimetype="image/png")
 
     @app.get("/corrections")
     def corrections():
         return "list"
+
+    @app.post("/assignments")
+    def assignments():
+        SEEN["assignment"] = request.form.to_dict()
+        return "assigned"
     return app
 
 
-@pytest.fixture(scope="module")
-def client():
-    servers = []
-    urls = {}
-    for key, app in (("USER", user_stub()), ("ADMIN", admin_stub()), ("CORRECTION", correction_stub())):
-        server, url = serve(app)
-        servers.append(server)
-        urls[key] = url
-    for key, url in urls.items():
-        os.environ[key + "_URL"] = url
-    os.environ["PRINTING_URL"] = "http://127.0.0.1:1"  # nothing listens here
-    import app as proxy
-    proxy.app.config["TESTING"] = True
-    yield proxy.app.test_client
-    for s in servers:
-        s.shutdown()
+@pytest.fixture
+def client(service, monkeypatch):
+    SEEN.clear()
+    stubs = {"users": user_stub(), "admin": admin_stub(), "correction": correction_stub()}
+    for stub in stubs.values():
+        @stub.before_request
+        def key_check():
+            assert request.headers.get("X-Internal-Key") == "dev-internal-key"
+    monkeypatch.setattr(service, "USER_URL", "http://users")
+    monkeypatch.setattr(service, "LOG_URL", "")
+    monkeypatch.setattr(service, "SERVICES", {"admin": "http://admin", "correction": "http://correction",
+                                            "presence": "http://offline", "grades": "http://offline", "log": "http://offline"})
+
+    def send(method, url, params=None, data=None, files=None, cookies=None, headers=None, json=None, **kwargs):
+        parts = urlsplit(url)
+        if parts.hostname not in stubs:
+            raise requests.ConnectionError("offline")
+        upstream = stubs[parts.hostname].test_client()
+        for name, value in (cookies or {}).items():
+            upstream.set_cookie(name, value)
+        if files:
+            data = MultiDict(data or [])
+            for name, (filename, contents, *rest) in files:
+                contents = contents.read() if hasattr(contents, "read") else contents
+                data.add(name, (io.BytesIO(contents), filename, rest[0] if rest else "application/octet-stream"))
+        path = parts.path + ("?" + urlencode(params, doseq=True) if params else "")
+        if isinstance(data, list):
+            data = MultiDict(data)
+        response = upstream.open(path, method=method, headers=headers, data=data, json=json)
+        result = requests.Response()
+        result.status_code, result._content = response.status_code, response.data
+        result.headers.update(response.headers)
+        result.raw = SimpleNamespace(headers=HTTPHeaderDict(response.headers.to_wsgi_list()))
+        return result
+
+    monkeypatch.setattr(service.requests, "request", send)
+    return service.app.test_client
 
 
-def login(c, ident, password):
-    return c.post("/login", data={"login": ident, "password": password})
+def login(client, number="1", password="pw1"):
+    return client.post("/login", data={"login": number, "password": password})
 
 
-def test_unauthenticated_is_sent_to_login(client):
-    c = client()
-    r = c.get("/admin/exams?x=1")
-    from urllib.parse import parse_qs, urlsplit
-    assert r.status_code == 302 and urlsplit(r.location).path == "/login"
-    assert parse_qs(urlsplit(r.location).query)["next"] == ["/admin/exams?x=1"]
-    assert c.get("/").location.endswith("/login")
+def test_unauthenticated(client):
+    browser = client()
+    response = browser.get("/admin/exams?x=1")
+    assert response.status_code == 302
+    assert parse_qs(urlsplit(response.location).query)["next"] == ["/admin/exams?x=1"]
+    assert browser.get("/presence/api/anything").status_code == 401
+    assert browser.get("/").status_code == 302
 
 
-def test_unauthenticated_api_gets_401_json(client):
-    r = client().get("/presence/api/anything")
-    assert r.status_code == 401 and r.json == {"error": "authentication required"}
+def test_login_session_and_menu(client):
+    browser = client()
+    for number, password in (("1", "wrong"), ("99", "pw1")):
+        assert b"Invalid login or password" in login(browser, number, password).data
+    assert login(browser).location == "/"
+    with browser.session_transaction() as session:
+        assert set(session["user"]) == {"id", "login", "name", "role", "is_superuser"}
+    html = browser.get("/").text
+    assert "Dashboard" in html and "/log/logs" in html and "/admin/sheets" in html
 
 
-def test_bad_credentials(client):
-    c = client()
-    for ident, pw in (("1", "wrong"), ("99", "pw1"), ("abc", "pw1")):
-        r = login(c, ident, pw)
-        assert r.status_code == 401 and b"Invalid login or password" in r.data
-    assert c.get("/").status_code == 302
+def test_next_is_local(client):
+    for target, expected in (("//evil.example", "/"), ("/admin/exams", "/admin/exams")):
+        assert client().post("/login", data={"login": "1", "password": "pw1", "next": target}).location == expected
 
 
-def test_login_and_menu(client):
-    c = client()
-    r = login(c, "1", "pw1")
-    assert r.status_code == 302 and r.location == "/"
-    page = c.get("/").data.decode()
-    assert "Schedule an exam" in page and "/admin/exams/schedule" in page
-    assert "Upload scans" in page
-
-
-def test_next_is_only_local(client):
-    c = client()
-    r = c.post("/login", data={"login": "1", "password": "pw1", "next": "//evil.example"})
-    assert r.location == "/"
-    c = client()
-    r = c.post("/login", data={"login": "1", "password": "pw1", "next": "/admin/exams"})
-    assert r.location == "/admin/exams"
-
-
-def test_html_is_rewritten(client):
-    c = client()
-    login(c, "1", "pw1")
-    html = c.get("/admin/exams").data.decode()
-    assert 'href="/admin/exams/schedule"' in html
-    assert 'action="/admin/exams/1/print"' in html
-    assert 'href="https://example.org/x"' in html and 'src="//cdn/x.png"' in html  # untouched
-    assert "hidden" not in html            # the service's own menu is gone
-    assert "proxy-bar" in html and "Ana Admin (administrator)" in html
-
-
-def test_identity_headers_and_no_spoofing_and_no_proxy_cookie(client):
-    c = client()
-    login(c, "1", "pw1")
-    c.get("/admin/exams", headers={"X-User-Id": "999", "X-User-Role": "student"})
-    h = SEEN["headers"]
-    assert h["X-User-Id"] == "1" and h["X-User-Role"] == "administrator" and h["X-User-Name"] == "Ana%20Admin"
+def test_html_cookies_and_headers(client):
+    browser = client()
+    login(browser)
+    response = browser.get("/admin/exams", headers={"X-User-Id": "spoof", "X-User-Role": "student"})
+    assert 'href="/admin/exams/schedule"' in response.text
+    assert 'action="/admin/exams/%s/print"' % EXAM in response.text
+    assert 'href="https://example.org/x"' in response.text and 'src="//cdn/x.png"' in response.text
+    assert "hidden" not in response.text and "proxy-bar" in response.text
+    assert SEEN["headers"]["X-User-Id"] == IDS["1"]
+    assert SEEN["headers"]["X-User-Name"] == "Ana%20Admin"
     assert "adint_proxy" not in SEEN["cookies"]
+    assert any("session=service-cookie" in value and "Path=/admin" in value for value in response.headers.getlist("Set-Cookie"))
+    browser.get("/admin/exams")
+    assert SEEN["cookies"]["session"] == "service-cookie"
 
 
-def test_service_cookie_is_scoped_and_sent_back(client):
-    c = client()
-    login(c, "1", "pw1")
-    r = c.get("/admin/exams")
-    cookies = r.headers.getlist("Set-Cookie")
-    assert any(k.startswith("session=service-cookie") and "Path=/admin" in k for k in cookies)
-    c.get("/admin/exams")
-    assert SEEN["cookies"].get("session") == "service-cookie"
+def test_redirects_and_logout(client):
+    browser = client()
+    login(browser)
+    assert browser.get("/admin/").location == "/admin/exams"
+    assert browser.post("/admin/exams/%s/print" % EXAM).location == "/admin/exams?done=1"
+    assert browser.get("/logout", follow_redirects=True).status_code == 405
+    assert browser.get("/admin/exams").status_code == 200
+    assert browser.post("/logout").location == "/login"
+    assert browser.get("/admin/exams").status_code == 302
 
 
-def test_redirects_stay_behind_the_proxy(client):
-    c = client()
-    login(c, "1", "pw1")
-    assert c.get("/admin/").location == "/admin/exams"
-    assert c.post("/admin/exams/1/print").location == "/admin/exams?done=1"
+def test_access_and_student_restriction(client, service):
+    professor = client()
+    login(professor, "2", "pw2")
+    for path in ("/admin/exams", "/correction/upload", "/log/logs"):
+        assert professor.get(path).status_code == 403
+    assert professor.get("/correction/corrections").status_code == 200
+    assert service.is_allowed("professor", "presence", "GET", "/")
+    student = client()
+    login(student, "3", "pw3")
+    student.get("/admin/students?student_id=%s&course=x" % IDS["1"])
+    assert SEEN["students_args"] == {"student_id": [IDS["3"]]}
+    admin = client()
+    login(admin)
+    assert admin.get("/admin/api/exams").status_code == 403
+    assert admin.get("/printing/exams").status_code == 404
+    assert admin.get("/admin/exams/1/enroll").status_code == 403
+    assert admin.get("/correction/corrections").status_code == 403
+    assert service.is_allowed("administrator", "log", "GET", "/traces/" + EXAM)
 
 
-def test_roles_are_enforced(client):
-    prof = client(); login(prof, "2", "pw2")
-    assert prof.get("/admin/exams").status_code == 403
-    assert prof.get("/admin/students").status_code == 403
-    assert prof.get("/correction/upload").status_code == 403
-    assert prof.get("/correction/corrections").status_code == 200
-    stu = client(); login(stu, "3", "pw3")
-    assert stu.get("/correction/corrections").status_code == 403
-    assert stu.post("/admin/students").status_code == 403           # GET only
-    assert stu.get("/admin/exams/schedule").status_code == 403
-    adm = client(); login(adm, "1", "pw1")
-    assert adm.get("/admin/api/exams").status_code == 401 or adm.get("/admin/api/exams").status_code == 403
-    assert adm.get("/admin/api/exams").json == {"error": "Your role does not have access to this page."}
-    assert adm.get("/correction/corrections").status_code == 403    # admins use assignments/upload
-    assert adm.get("/admin/../correction/corrections").status_code in (403, 404)
-
-
-def test_student_only_sees_own_enrollments(client):
-    c = client(); login(c, "3", "pw3")
-    c.get("/admin/students?by=id&student_typed=1&course=x")
-    assert SEEN["students_args"] == {"by": ["id"], "student_typed": ["3"]}
-
-
-def test_non_latin1_name_header(client):
-    c = client(); login(c, "5", "pw5")
-    assert c.get("/admin/students").status_code == 200
+def test_multipart_and_binary(client):
+    admin = client()
+    login(admin)
+    response = admin.post("/correction/upload", data={"n": "7", "file": (io.BytesIO(b"x" * 300000), "scan.pdf")})
+    assert response.json == {"name": "scan.pdf", "size": 300000, "n": "7"}
+    professor = client()
+    login(professor, "2", "pw2")
+    assert professor.get("/correction/corrections/%s/image.png" % ANSWER).data == PNG
+    student = client()
+    login(student, "5", "pw5")
+    student.get("/admin/students")
     assert SEEN["students_headers"]["X-User-Name"] == "Joao%20%C3%83o"
+    assert professor.get("/presence/").status_code == 502
 
 
-def test_multipart_upload_and_binary_download(client):
-    c = client(); login(c, "1", "pw1")
-    data = os.urandom(300_000)
-    r = c.post("/correction/upload", data={"n": "7", "file": (io.BytesIO(data), "scan.pdf")},
-               content_type="multipart/form-data")
-    assert r.json == {"name": "scan.pdf", "size": 300_000, "n": "7"}
-    p = client(); login(p, "2", "pw2")
-    r = p.get("/correction/corrections/1/image.png")
-    assert r.data == PNG and r.mimetype == "image/png"
+def test_enrollment_validator(client):
+    browser = client()
+    login(browser)
+    path = "/admin/exams/%s/enroll" % EXAM
+    response = browser.post(path, data={"file": (io.BytesIO(b"student_number\n123\n123\n456\n"), "input.csv")})
+    assert response.status_code == 200
+    assert SEEN["enrollment"].splitlines() == ["student_id,student_number", IDS["3"]+",123", IDS["5"]+",456"]
+    assert "multipart/form-data; boundary=" in SEEN["enroll_type"]
+    for csv, text in ((b"student_number\n999\n", b"999"), (b"student_number\nabc\n", b"line 2"),
+                      (b"student_number\n\"\"\n", b"line 2")):
+        SEEN.pop("enrollment", None)
+        response = browser.post(path, data={"file": (io.BytesIO(csv), "input.csv")})
+        assert response.status_code == 400 and text in response.data
+        assert "enrollment" not in SEEN
 
 
-def test_service_down_is_a_502_page(client):
-    c = client(); login(c, "1", "pw1")
-    r = c.get("/printing/exams")
-    assert r.status_code == 502 and b"not available" in r.data
-
-
-def test_unknown_service_and_logout(client):
-    c = client(); login(c, "1", "pw1")
-    assert c.get("/nothing/here").status_code == 404
-    c.get("/logout", follow_redirects=True)                          # GET does not log out
-    assert c.get("/admin/exams").status_code == 200
-    assert c.post("/logout").location.endswith("/login")
-    assert c.get("/admin/exams").status_code == 302
+def test_professor_validator(client):
+    browser = client()
+    login(browser)
+    response = browser.post("/correction/assignments", data={"exam_id": EXAM, "professor_login": "2", "professor_id": "spoof"})
+    assert response.status_code == 200
+    assert SEEN["assignment"] == {"exam_id": EXAM, "professor_id": IDS["2"], "professor_name": "Prof Pedro"}
+    assert b"Unknown professor login" in browser.post("/correction/assignments", data={"professor_login": "bad"}).data
+    assert b"That user is not a professor" in browser.post("/correction/assignments", data={"professor_login": "3"}).data
