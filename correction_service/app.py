@@ -1,3 +1,4 @@
+"""scan correction; ADMIN_URL defaults to http://127.0.0.1:5002."""
 import io
 import math
 import os
@@ -11,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
-from pdf_utils import QUESTIONS, InvalidPdfError, ScanError, split_scan
+from pdf_utils import QUESTIONS, InvalidPdfError, split_scan
 from tracing import init_tracing, logged_request
 from utils import UUIDConverter, parse_positive_int, parse_uuid
 
@@ -388,4 +389,4 @@ def scans():
 
 
 if __name__ == "__main__":
-    app.run(port=5004, debug=True)
+    app.run(host="127.0.0.1", port=5004, debug=True)

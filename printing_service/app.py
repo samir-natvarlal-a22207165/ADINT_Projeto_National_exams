@@ -35,6 +35,9 @@ def print_resolution_sheets(exam_id, course, date, n_students, ordered_by):
     except Fault as error:
         status, details = 500, str(error)
         raise
+    except Exception as error:
+        status, details = 500, str(error)
+        raise
     finally:
         exam_uuid = tracing.valid_uuid(exam_id)
         record = tracing.hop_record("printing", request.url_root, "XML-RPC", "print_resolution_sheets",
@@ -59,6 +62,8 @@ def create_print_job(exam_id, course, date, n_students, ordered_by):
         raise Fault(2, "exam %s was already printed" % exam_id)
     try:
         exam_date = datetime.strptime(date, "%Y-%m-%d").date()
+        if exam_date.isoformat() != date:
+            raise ValueError
     except ValueError:
         raise Fault(3, "date must be in the format YYYY-MM-DD")
     if ordered_by:
@@ -127,4 +132,4 @@ def not_found(error):
 
 
 if __name__ == "__main__":
-    app.run(port=5003, debug=True)
+    app.run(host="127.0.0.1", port=5003, debug=True)

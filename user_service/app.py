@@ -1,3 +1,4 @@
+"""user pages and api; USER_SECRET_KEY defaults to a random key at startup."""
 import os
 import re
 from urllib.parse import urlsplit
@@ -207,6 +208,10 @@ def api_user(user_id):
 
 @app.route("/api/users/by-student-number/<int:number>")
 def api_user_by_student_number(number):
+    try:
+        parse_positive_int(str(number), "student_number")
+    except ValueError as error:
+        return jsonify(error=str(error)), 400
     user = User.query.filter_by(student_number=number).first()
     return (jsonify(user.to_dict()) if user else (jsonify(error="not found"), 404))
 
@@ -225,4 +230,4 @@ def not_found(error):
 
 
 if __name__ == "__main__":
-    app.run(port=5001, debug=True)
+    app.run(host="127.0.0.1", port=5001, debug=True)

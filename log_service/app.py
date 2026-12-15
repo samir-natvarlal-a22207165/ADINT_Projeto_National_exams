@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, url_for
 from sqlalchemy import func
+from werkzeug.exceptions import HTTPException
 
 from models import LogRecord, db
 from utils import UUIDConverter, parse_positive_int, parse_uuid
@@ -81,7 +82,7 @@ def append_line(record):
             os.makedirs(os.path.dirname(os.path.abspath(filename)), exist_ok=True)
             with open(filename, "a", encoding="utf-8") as file:
                 file.write("\t".join(values) + "\n")
-    except OSError:
+    except (OSError, UnicodeError):
         pass
 
 
@@ -151,6 +152,13 @@ def trace(trace_id):
     if not rows:
         abort(404)
     return render_template("trace.html", records=rows, summary=trace_summary(trace_id, rows), fields=TEXT_FIELDS)
+
+
+@app.errorhandler(HTTPException)
+def api_error(error):
+    if request.path.startswith("/api/"):
+        return jsonify(error=error.description), error.code
+    return error
 
 
 @app.errorhandler(404)

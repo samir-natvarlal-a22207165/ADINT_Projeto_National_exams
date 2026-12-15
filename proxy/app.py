@@ -1,3 +1,4 @@
+"""browser entry point; PROXY_SECRET_KEY defaults to a random key at startup."""
 import csv
 import io
 import os
@@ -40,7 +41,9 @@ def wants_json(path=None):
 def safe_next(target):
     """Only paths inside this site are valid redirect targets after the login."""
     if target and target.startswith("/") and not target.startswith("//") and "\\" not in target:
-        return target
+        parts = urlsplit(target)
+        if not parts.scheme and not parts.netloc:
+            return target
     return None
 
 
@@ -317,4 +320,4 @@ def bad_method(_):
 
 
 if __name__ == "__main__":
-    app.run(port=8000, debug=True)
+    app.run(host="127.0.0.1", port=8000, debug=True)

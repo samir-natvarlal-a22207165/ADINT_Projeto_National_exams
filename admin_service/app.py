@@ -1,10 +1,11 @@
+"""exam administration; printing, correction and presence default to local ports 5003, 5004 and 5006."""
 import os
 import xmlrpc.client
 from datetime import date, datetime
 
 import requests
 
-from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
 
 from models import Enrollment, Exam, db
 from tracing import init_tracing, logged_request, logged_xmlrpc, standard_headers
@@ -120,7 +121,7 @@ def order_printing(exam_id):
             with xmlrpc.client.ServerProxy(url, headers=tuple(standard_headers().items())) as printing:
                 reply = logged_xmlrpc(url, "print_resolution_sheets", lambda: printing.print_resolution_sheets(
                     exam.id, exam.course, exam.date.isoformat(), n_students,
-                    request.headers.get("X-User-Id", ORDERED_BY_UNKNOWN)), resource="exams/" + exam.id)
+                    g.user_id or ORDERED_BY_UNKNOWN), resource="exams/" + exam.id)
         except xmlrpc.client.Fault as e:
             if e.faultCode == PRINTING_ALREADY_PRINTED:
                 exam.printing_ordered = True
@@ -322,4 +323,4 @@ def not_found(error):
 
 
 if __name__ == "__main__":
-    app.run(port=5002, debug=True)
+    app.run(host="127.0.0.1", port=5002, debug=True)

@@ -19,6 +19,7 @@ from xmlrpc.client import Fault, ProtocolError
 
 import requests
 from flask import g, has_request_context, jsonify, request, session
+from werkzeug.exceptions import HTTPException
 
 OWN_NODE = uuid.getnode()
 OWN_MAC = ":".join("%02x" % ((OWN_NODE >> shift) & 255) for shift in range(40, -1, -8))
@@ -107,7 +108,7 @@ def hop_record(component, url, method, endpoint, started, duration_ms, status, *
     return {"trace_id": trace_id or context.get("trace_id") or str(uuid.uuid4()),
             "timestamp": started.isoformat(), "duration_ms": duration_ms,
             "reporter": component, "client": client or component, "client_addr": client_addr or own_ip,
-            "client_mac": None if client == "browser" else mac, "server": context.get("component") if client else None,
+            "client_mac": None if client == "browser" else (local_mac(client_addr, own_ip) if client and client_addr else mac), "server": context.get("component") if client else None,
             "server_addr": "%s:%d" % (parts.hostname, port), "server_mac": local_mac(parts.hostname, own_ip),
             "method": method, "endpoint": endpoint, "status": status,
             "user_id": user_id if user_id is not None else context.get("user_id"),
@@ -165,9 +166,15 @@ def logged_xmlrpc(url, endpoint, call, *, resource=None):
         post_record(record)
 
 
-def init_tracing(app, component, browser=False, enforce_internal=False):
+def init_tracing(app, component, browser=False):
     app.config.setdefault("INTERNAL_KEY", os.environ.get("INTERNAL_KEY", "dev-internal-key"))
     app.config.setdefault("LOG_URL", os.environ.get("LOG_URL", "http://127.0.0.1:5007"))
+
+    @app.errorhandler(HTTPException)
+    def api_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify(error=error.description), error.code
+        return error
 
     @app.before_request
     def begin_request():
@@ -185,7 +192,7 @@ def init_tracing(app, component, browser=False, enforce_internal=False):
             g.user_id = valid_uuid(request.headers.get("X-User-Id"))
             g.user_role = request.headers.get("X-User-Role")
             g.user_name = unquote(request.headers.get("X-User-Name", "")) or None
-        if enforce_internal and component != "proxy" and not (component == "user" and direct_browser):
+        if component != "proxy" and not (component == "user" and direct_browser):
             supplied = request.headers.get("X-Internal-Key", "").encode()
             if not hmac.compare_digest(supplied, app.config["INTERNAL_KEY"].encode()):
                 return (jsonify(error="forbidden"), 403) if request.path.startswith("/api/") else ("Forbidden", 403)
