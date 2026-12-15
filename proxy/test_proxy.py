@@ -26,10 +26,10 @@ def user_stub():
     @app.post("/api/login")
     def login():
         data = request.get_json()
-        u = users.get(str(data["id"]))
+        u = users.get(str(data["login"]))
         if not u or u[0] != data["password"]:
             return jsonify({"error": "invalid credentials"}), 401
-        return jsonify({"id": int(data["id"]), "name": u[1], "role": u[2], "student_number": None})
+        return jsonify({"id": int(data["login"]), "login": data["login"], "is_superuser": False, "name": u[1], "role": u[2], "student_number": None})
     return app
 
 
@@ -102,7 +102,7 @@ def client():
 
 
 def login(c, ident, password):
-    return c.post("/login", data={"id": ident, "password": password})
+    return c.post("/login", data={"login": ident, "password": password})
 
 
 def test_unauthenticated_is_sent_to_login(client):
@@ -123,7 +123,7 @@ def test_bad_credentials(client):
     c = client()
     for ident, pw in (("1", "wrong"), ("99", "pw1"), ("abc", "pw1")):
         r = login(c, ident, pw)
-        assert r.status_code == 401 and b"Invalid identifier or password" in r.data
+        assert r.status_code == 401 and b"Invalid login or password" in r.data
     assert c.get("/").status_code == 302
 
 
@@ -138,10 +138,10 @@ def test_login_and_menu(client):
 
 def test_next_is_only_local(client):
     c = client()
-    r = c.post("/login", data={"id": "1", "password": "pw1", "next": "//evil.example"})
+    r = c.post("/login", data={"login": "1", "password": "pw1", "next": "//evil.example"})
     assert r.location == "/"
     c = client()
-    r = c.post("/login", data={"id": "1", "password": "pw1", "next": "/admin/exams"})
+    r = c.post("/login", data={"login": "1", "password": "pw1", "next": "/admin/exams"})
     assert r.location == "/admin/exams"
 
 

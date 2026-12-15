@@ -9,7 +9,7 @@ from config import ACCESS, LOG_URL, MENU, SERVICES, USER_URL
 
 app = Flask(__name__, static_folder=None)
 app.config.update(
-    SECRET_KEY=os.environ.get("PROXY_SECRET_KEY", "dev-proxy"),
+    SECRET_KEY=os.environ.get("PROXY_SECRET_KEY") or os.urandom(32),
     SESSION_COOKIE_NAME="adint_proxy",  # services have their own "session" cookie
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",  # browsers do not send it on cross-site POSTs
@@ -83,20 +83,20 @@ def error_page(status, title, message):
     return render_template("error.html", title=title, message=message, user=user, menu=menu), status
 
 
-def authenticate(identifier, password):
+def authenticate(login, password):
     """Ask the User service to validate the credentials. Returns (user dict, error message)."""
     try:
-        r = requests.post(USER_URL + "/api/login", json={"id": identifier, "password": password}, timeout=TIMEOUT)
+        r = requests.post(USER_URL + "/api/login", json={"login": login, "password": password}, timeout=TIMEOUT)
     except requests.RequestException:
         return None, "The User service is not available, try again later."
     if r.status_code == 401:
-        return None, "Invalid identifier or password."
+        return None, "Invalid login or password."
     if r.status_code != 200:
         return None, "The User service could not validate the login."
     user = r.json()
     if user.get("role") not in ACCESS:
         return None, "Users with the role '%s' can not use this application." % user.get("role")
-    return {"id": user["id"], "name": user["name"], "role": user["role"]}, None
+    return {key: user[key] for key in ("id", "login", "name", "role", "is_superuser")}, None
 
 
 # ---------------------------------------------------------------------------
@@ -106,11 +106,11 @@ def authenticate(identifier, password):
 def login():
     target = safe_next(request.values.get("next"))
     if request.method == "POST":
-        user, error = authenticate(request.form.get("id", "").strip(), request.form.get("password", ""))
+        user, error = authenticate(request.form.get("login", "").strip(), request.form.get("password", ""))
         if user is not None:
             session.clear()  # new session after a login
             session["user"] = user
-            log_event("/login", "user_service", user, "user %d" % user["id"])
+            log_event("/login", "user_service", user, "users/%s" % user["id"])
             return redirect(target or url_for("home"))
         flash(error, "error")
         return render_template("login.html", next=target), 401
