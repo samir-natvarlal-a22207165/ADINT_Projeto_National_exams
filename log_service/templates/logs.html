@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Logs</h2>
+<form method="get">
+  {% for field in ('trace_id', 'user_id', 'client', 'server', 'method', 'status') %}
+  <label for="{{ field }}">{{ field }}</label>
+  <input name="{{ field }}" id="{{ field }}" value="{{ request.args.get(field, '') }}">
+  {% endfor %}
+  <p><button type="submit">Filter</button><a href="/logs">Clear</a></p>
+</form>
+<table>
+  <thead><tr>{% for field in fields %}<th>{{ field }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for record in records %}
+    <tr>{% for field in fields %}<td>{% if field == 'trace_id' %}<a href="{{ url_for('trace', trace_id=record.trace_id) }}">{{ record.trace_id }}</a>{% else %}{{ record|attr(field) if record|attr(field) is not none else '' }}{% endif %}</td>{% endfor %}</tr>
+  {% else %}<tr><td colspan="{{ fields|length }}">No records.</td></tr>{% endfor %}
+  </tbody>
+</table>
+<p>
+  {% if pagination.has_prev %}<a href="{{ url_for('logs', **dict(request.args, page=pagination.prev_num)) }}">Previous</a>{% endif %}
+  Page {{ pagination.page }}
+  {% if pagination.has_next %}<a href="{{ url_for('logs', **dict(request.args, page=pagination.next_num)) }}">Next</a>{% endif %}
+</p>
+{% endblock %}
