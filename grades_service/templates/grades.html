@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My grades</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+    table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
+    th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }
+    th { background: #f3f3f3; }
+    .msg { padding: .5rem .8rem; border-radius: 4px; background: #fbe3e3; }
+  </style>
+</head>
+<body>
+  <h1>My grades</h1>
+  {% for message in errors %}<div class="msg">{{ message }}</div>{% endfor %}
+  <table>
+    <thead><tr><th>Course</th><th>Date</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Grade</th><th>Exam</th></tr></thead>
+    <tbody>
+    {% for row in rows %}
+      <tr>
+        <td>{{ row.exam.course }}</td><td>{{ row.exam.date }}</td>
+        {% if row.record %}
+          {% for grade in row.record.grades %}<td>{{ '%g' % grade }}</td>{% endfor %}
+          <td><strong>{{ '%g' % row.record.total }} / {{ maximum }}</strong></td>
+          <td><a href="{{ url_for('my_scan', exam_id=row.exam.id) }}" target="_blank">View scan and correction</a></td>
+        {% else %}
+          <td colspan="6">{{ row.status }}</td>
+        {% endif %}
+      </tr>
+    {% else %}
+      <tr><td colspan="8">No enrolled exams.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</body>
+</html>

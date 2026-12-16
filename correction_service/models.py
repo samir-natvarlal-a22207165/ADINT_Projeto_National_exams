@@ -60,3 +60,10 @@ class QuestionCorrection(ExamMixin, db.Model):
     page_png = db.deferred(db.Column(db.LargeBinary, nullable=False))
     evaluated = db.Column(db.Boolean, nullable=False, default=False)
     grade = db.Column(db.Float, nullable=True)
+
+
+class PendingGrade(db.Model):
+    """Sheets whose grades still have to reach the Grades service."""
+    __tablename__ = "pending_grades"
+
+    sheet_id = db.Column(db.String(36), primary_key=True)

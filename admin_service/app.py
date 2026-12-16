@@ -205,6 +205,14 @@ def api_exam(exam_id):
     return jsonify(exam.to_dict())
 
 
+@app.route("/api/students/<uuid:student_id>/exams")
+def api_student_exams(student_id):
+    enrollments = Enrollment.query.filter_by(student_id=student_id).all()
+    exams = sorted((e.exam for e in enrollments), key=lambda exam: (exam.date, exam.id))
+    return jsonify(student_number=enrollments[0].student_number if enrollments else None,
+                   exams=[exam.to_dict() for exam in exams])
+
+
 @app.route("/api/exams/<uuid:exam_id>/students")
 def api_exam_students(exam_id):
     exam = Exam.query.filter(Exam.id == exam_id).first()

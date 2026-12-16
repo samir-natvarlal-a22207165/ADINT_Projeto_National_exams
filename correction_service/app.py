@@ -4,6 +4,7 @@ import math
 import os
 from datetime import datetime
 
+import pymupdf
 import requests
 
 from flask import Flask, flash, g, jsonify, redirect, render_template, request, send_file, url_for
@@ -11,6 +12,7 @@ from sqlalchemy import and_
 from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
+from grades_sync import mark_pending, send_pending
 from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
 from pdf_utils import QUESTIONS, InvalidPdfError, split_scan
 from tracing import init_tracing, logged_request
@@ -178,7 +180,9 @@ def save_sheets(pdf, sheets):
                 )
             )
     pdf.confirmed = True
+    mark_pending(sheet_ids)  # replaced sheets lose their grades
     db.session.commit()
+    send_pending()
 
 
 def stored_name(original):
@@ -310,6 +314,7 @@ def owns_answer(answer):
 
 @app.route("/corrections")
 def list_assigned():
+    send_pending()  # retry what failed before
     owners = ProfessorAssignment.query.filter_by(professor_id=g.user_id).all()
     rows = [(answer, assigned_professor(answer, owners)) for answer in owned_corrections().all()]
     return render_template("corrections.html", rows=rows)
@@ -331,7 +336,9 @@ def correct(correction_id):
         else:
             c.grade = grade
             c.evaluated = True
+            mark_pending([c.sheet_id])
             db.session.commit()
+            send_pending()
             flash("Grade %g saved for answer %s (question %d)." % (grade, c.id, c.question_number), "ok")
             return redirect(url_for("list_assigned"))
     owner = assigned_professor(c, ProfessorAssignment.query.all())
@@ -352,6 +359,25 @@ def list_corrected():
     rows = [(answer, assigned_professor(answer, owners)) for answer in
             owned_corrections().filter(QuestionCorrection.evaluated.is_(True)).all()]
     return render_template("corrected.html", rows=rows)
+
+
+@app.route("/api/sheets/<uuid:sheet_id>/exam.pdf")
+def sheet_pdf(sheet_id):
+    """The scanned answers of one sheet, each page with its grade."""
+    answers = QuestionCorrection.query.filter_by(sheet_id=sheet_id).order_by(QuestionCorrection.question_number).all()
+    if not answers:
+        return jsonify(error="not found"), 404
+    with pymupdf.open() as document:
+        for answer in answers:
+            with pymupdf.open(stream=answer.page_png, filetype="png") as image:
+                width, height = image[0].rect.width / 2, image[0].rect.height / 2  # pages were rendered at 2x
+            page = document.new_page(width=width, height=height)
+            page.insert_image(page.rect, stream=answer.page_png)
+            grade = "%g / %d" % (answer.grade, MAX_GRADE_PER_QUESTION) if answer.evaluated else "not corrected"
+            page.insert_text((width / 2 - 70, 75), "Question %d: %s" % (answer.question_number, grade),
+                             fontsize=16, color=(0.8, 0, 0))
+        data = document.tobytes()
+    return send_file(io.BytesIO(data), mimetype="application/pdf", download_name="exam.pdf")
 
 
 @app.route("/api/exam-stats")
