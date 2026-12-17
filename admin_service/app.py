@@ -221,6 +221,16 @@ def api_exam_students(exam_id):
     return jsonify(sorted(e.student_id for e in exam.enrollments))
 
 
+@app.route("/api/exams/<uuid:exam_id>/students/<int:student_number>")
+def api_exam_student(exam_id, student_number):
+    if db.session.get(Exam, exam_id) is None:
+        return jsonify(error="exam not found"), 404
+    enrollment = Enrollment.query.filter_by(exam_id=exam_id, student_number=student_number).first()
+    if enrollment is None:
+        return jsonify(error="student not enrolled"), 404
+    return jsonify(student_id=enrollment.student_id, student_number=enrollment.student_number)
+
+
 @app.route("/api/exams/<uuid:exam_id>/sheets")
 def api_exam_sheets(exam_id):
     if db.session.get(Exam, exam_id) is None:
