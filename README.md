@@ -14,14 +14,14 @@ Ports: user 5001 · admin 5002 · printing 5003 · correction 5004 · grades 500
 - [x] Student limited to own enrollments on `/admin/students`
 - [x] Log hook (`log_event`), off until `LOG_URL` is set
 - [x] 15 automated tests (`proxy/test_proxy.py`)
-- [ ] Add menu entries when the services exist: Dashboard (AD_6), My grades (ST_2)
+- [ ] ~~Add menu entries when the services exist: Dashboard (AD_6), My grades (ST_2)~~
 
 ## C – Exam Presence service (port 5006)
-- [ ] Flask app, SQLite, table `Student_exam_attendance` (student id card number, exam id, sheet id, date/time)
-- [ ] Single page: pick exam, type student id, scan QR code, upload (JavaScript + AJAX, camera needs HTTPS or localhost)
-- [ ] REST endpoint to register attendance
-- [ ] Validations: exam exists (Admin), student exists and is enrolled (User/Admin), sheet exists and belongs to the exam (Printing), sheet not used twice, student not registered twice
-- [ ] REST endpoints for others: sheet -> student, students that attended an exam (dashboard)
+- [ ] ~~Flask app, SQLite, table `Student_exam_attendance` (student id card number, exam id, sheet id, date/time)~~
+- [ ] ~~Single page: pick exam, type student id, scan QR code, upload (JavaScript + AJAX, camera needs HTTPS or localhost)~~
+- [ ] ~~REST endpoint to register attendance~~
+- [ ] ~~Validations: exam exists (Admin), student exists and is enrolled (User/Admin), sheet exists and belongs to the exam (Printing), sheet not used twice, student not registered twice~~
+- [ ] ~~REST endpoints for others: sheet -> student, students that attended an exam (dashboard)~~
 
 ## D – Missing functionality and validations in existing services
 User service
@@ -46,7 +46,7 @@ Grades service (port 5005, new)
 - [ ] Student page: grades of enrolled exams (ST_2) + button to the scan and corrections (ST_3, QR blurred)
 
 ## E – Dashboard (Admin service, AD_6)
-- [ ] Table per exam: enrolled · attended · PDFs inserted · PDFs with missing pages · corrected exams
+- [ ] ~~Table per exam: enrolled · attended · PDFs inserted · PDFs with missing pages · corrected exams~~
 
 ## F – Log service (port 5007)
 - [ ] ~~Flask app writing a text file: client, server, endpoint, user, resource~~
