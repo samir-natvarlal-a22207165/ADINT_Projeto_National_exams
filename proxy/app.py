@@ -224,8 +224,8 @@ def validate_professor():
     return data, files
 
 
-@app.route("/<service>/", defaults={"path": ""}, methods=["GET", "POST"])
-@app.route("/<service>/<path:path>", methods=["GET", "POST"])
+@app.route("/<service>/", defaults={"path": ""}, methods=["GET", "POST", "DELETE"])
+@app.route("/<service>/<path:path>", methods=["GET", "POST", "DELETE"])
 def forward(service, path):
     if service not in SERVICES:
         return error_page(404, "Not found", "There is nothing here.")

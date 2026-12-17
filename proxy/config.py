@@ -19,6 +19,15 @@ ROLES = ["administrator", "professor", "student", "exam invigilator"]
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}"
 ANY = None
 GET = ("GET",)
+# the presence page, its scripts and the REST calls the page makes; /api/exam-stats and /api/students/... are for services
+PRESENCE = [
+    ("presence", r"/", GET),
+    ("presence", r"/static/presence\.js", GET),
+    ("presence", r"/static/html5-qrcode\.min\.js", GET),
+    ("presence", r"/api/exams", GET),
+    ("presence", rf"/api/exams/{UUID}/attendances", ("GET", "POST")),
+    ("presence", rf"/api/attendances/{UUID}", ("DELETE",)),
+]
 ACCESS = {
     "administrator": [
         ("admin", r"/", GET),
@@ -49,11 +58,11 @@ ACCESS = {
         ("correction", rf"/corrections/{UUID}", ANY),
         ("correction", rf"/corrections/{UUID}/image\.png", GET),
         ("correction", r"/corrected", GET),
-        ("presence", r"/.*", ANY),
+        *PRESENCE,
     ],
     "student": [("admin", r"/students", GET), ("grades", r"/", GET), ("grades", r"/grades", GET),
                 ("grades", rf"/exams/{UUID}/scan\.pdf", GET)],
-    "exam invigilator": [("presence", r"/.*", ANY)],
+    "exam invigilator": PRESENCE,
 }
 VALIDATORS = [
     ("admin", rf"/exams/{UUID}/enroll", "POST", "validate_enrollment"),
