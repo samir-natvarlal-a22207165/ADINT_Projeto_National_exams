@@ -3,14 +3,11 @@
 init_tracing registers request context, optional browser records and key checks.
 post_record sends a record without propagating failures. logged_request wraps http;
 logged_xmlrpc wraps an xml-rpc call. standard_headers propagates request identity.
-resource_from_path derives resource labels; own_address returns local ip and mac.
-hop_record builds a record, including notes about locally created trace ids.
+resource_from_path derives resource labels; hop_record builds one log record.
 INTERNAL_KEY defaults to dev-internal-key; LOG_URL to http://127.0.0.1:5007.
 """
 import hmac
-import ipaddress
 import os
-import socket
 import time
 import uuid
 from datetime import datetime, timezone
@@ -20,9 +17,6 @@ from xmlrpc.client import Fault, ProtocolError
 import requests
 from flask import g, has_request_context, jsonify, request, session
 from werkzeug.exceptions import HTTPException
-
-OWN_NODE = uuid.getnode()
-OWN_MAC = ":".join("%02x" % ((OWN_NODE >> shift) & 255) for shift in range(40, -1, -8))
 
 
 def valid_uuid(value):
@@ -41,29 +35,6 @@ def resource_from_path(path):
         if label and not valid_uuid(label) and identifier:
             resource = label + "/" + identifier
     return resource
-
-
-def own_address(url):
-    host = urlsplit(url).hostname or "127.0.0.1"
-    port = urlsplit(url).port or (443 if urlsplit(url).scheme == "https" else 80)
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as connection:
-            connection.settimeout(1)
-            connection.connect((host, port))
-            address = connection.getsockname()[0]
-    except OSError:
-        address = "127.0.0.1"
-    return address, OWN_MAC
-
-
-def local_mac(host, own_ip):
-    try:
-        address = socket.gethostbyname(host)
-        if ipaddress.ip_address(address).is_loopback or address == own_ip:
-            return OWN_MAC
-    except (OSError, ValueError):
-        pass
-    return None
 
 
 def setting(name, default):
@@ -98,22 +69,16 @@ def post_record(record):
         pass
 
 
-def hop_record(component, url, method, endpoint, started, duration_ms, status, *, trace_id=None,
-               user_id=None, resource=None, details="", client=None, client_addr=None):
+def hop_record(client, server, method, endpoint, started, duration_ms, status, *, trace_id=None,
+               user_id=None, resource=None, details="", client_addr=None):
     context = g if has_request_context() else {}
-    own_ip, mac = own_address(url)
-    parts = urlsplit(url)
-    port = parts.port or (443 if parts.scheme == "https" else 80)
-    note = context.get("trace_note", "")
     return {"trace_id": trace_id or context.get("trace_id") or str(uuid.uuid4()),
             "timestamp": started.isoformat(), "duration_ms": duration_ms,
-            "reporter": component, "client": client or component, "client_addr": client_addr or own_ip,
-            "client_mac": None if client == "browser" else (local_mac(client_addr, own_ip) if client and client_addr else mac), "server": context.get("component") if client else None,
-            "server_addr": "%s:%d" % (parts.hostname, port), "server_mac": local_mac(parts.hostname, own_ip),
+            "client": client, "client_addr": client_addr, "server": server,
             "method": method, "endpoint": endpoint, "status": status,
             "user_id": user_id if user_id is not None else context.get("user_id"),
             "resource": resource if resource is not None else resource_from_path(endpoint),
-            "details": "; ".join(value for value in (details, note) if value)}
+            "details": details}
 
 
 def logged_request(method, url, callee, *, component=None, trace_id=None, user_id=None,
@@ -135,14 +100,12 @@ def logged_request(method, url, callee, *, component=None, trace_id=None, user_i
         details = str(error)
         raise
     finally:
-        record = hop_record(component, url, method, urlsplit(url).path or "/", started,
-                            int((time.perf_counter() - clock) * 1000), status,
-                            trace_id=headers["X-Trace-Id"], user_id=headers.get("X-User-Id"), details=details)
-        record["server"] = callee
-        post_record(record)
+        post_record(hop_record(component, callee, method, urlsplit(url).path or "/", started,
+                               int((time.perf_counter() - clock) * 1000), status,
+                               trace_id=headers["X-Trace-Id"], user_id=headers.get("X-User-Id"), details=details))
 
 
-def logged_xmlrpc(url, endpoint, call, *, resource=None):
+def logged_xmlrpc(endpoint, call, *, resource=None):
     started, clock = datetime.now(timezone.utc), time.perf_counter()
     status, details = None, ""
     try:
@@ -159,10 +122,8 @@ def logged_xmlrpc(url, endpoint, call, *, resource=None):
         details = str(error)
         raise
     finally:
-        record = hop_record(g.component, url, "XML-RPC", endpoint, started,
-                            int((time.perf_counter() - clock) * 1000), status, resource=resource, details=details)
-        record["server"] = "printing"
-        post_record(record)
+        post_record(hop_record(g.component, "printing", "XML-RPC", endpoint, started,
+                               int((time.perf_counter() - clock) * 1000), status, resource=resource, details=details))
 
 
 def init_tracing(app, component, browser=False):
@@ -182,7 +143,6 @@ def init_tracing(app, component, browser=False):
         direct_browser = component == "proxy" or (component == "user" and not request.path.startswith("/api/"))
         incoming = None if direct_browser else valid_uuid(request.headers.get("X-Trace-Id"))
         g.trace_id = incoming or str(uuid.uuid4())
-        g.trace_note = "trace id created by service" if not direct_browser and incoming is None else ""
         if direct_browser:
             user = session.get("user", {})
             g.user_id = user.get("id") or session.get("user_id")
@@ -202,10 +162,8 @@ def init_tracing(app, component, browser=False):
         direct_browser = component == "proxy" or (component == "user" and not request.path.startswith("/api/"))
         if browser and direct_browser:
             user_id = session.get("user", {}).get("id") or session.get("user_id")
-            record = hop_record(component, request.url_root, request.method, request.path, g.started_at,
-                                int((time.perf_counter() - g.started_clock) * 1000), response.status_code,
-                                user_id=user_id, resource=g.get("log_resource"), details=g.get("log_details", ""),
-                                client="browser", client_addr=request.remote_addr or "")
-            record["server"], record["user_id"] = component, user_id
-            post_record(record)
+            post_record(hop_record("browser", component, request.method, request.path, g.started_at,
+                                   int((time.perf_counter() - g.started_clock) * 1000), response.status_code,
+                                   user_id=user_id, resource=g.get("log_resource"), details=g.get("log_details", ""),
+                                   client_addr=request.remote_addr or ""))
         return response

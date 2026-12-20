@@ -14,8 +14,8 @@ from utils import UUIDConverter, parse_positive_int, parse_uuid
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 COMPONENTS = {"browser", "proxy", "user", "admin", "printing", "correction", "grades", "presence", "log"}
-TEXT_FIELDS = ("timestamp", "trace_id", "reporter", "client", "client_addr", "client_mac", "server", "server_addr",
-               "server_mac", "method", "endpoint", "status", "user_id", "resource", "duration_ms", "details")
+TEXT_FIELDS = ("timestamp", "trace_id", "client", "client_addr", "server", "method", "endpoint", "status",
+               "user_id", "resource", "duration_ms", "details")
 FILE_LOCK = threading.Lock()
 app = Flask(__name__)
 app.url_map.converters["uuid"] = UUIDConverter
@@ -38,11 +38,11 @@ def parse_record(data):
     if not isinstance(data, dict):
         raise ValueError("trace_id is required in a JSON object")
     values = {"trace_id": parse_uuid(data.get("trace_id"), "trace_id")}
-    for field in ("reporter", "client", "server", "method", "endpoint"):
+    for field in ("client", "server", "method", "endpoint"):
         value = data.get(field)
         if not isinstance(value, str) or not value.strip():
             raise ValueError(field + " is required")
-        if field in ("reporter", "client", "server") and value not in COMPONENTS:
+        if field in ("client", "server") and value not in COMPONENTS:
             raise ValueError("invalid " + field)
         values[field] = value
     try:
@@ -59,14 +59,14 @@ def parse_record(data):
         if field == "duration_ms" and value is None:
             raise ValueError("duration_ms must be a non-negative integer")
         values[field] = value
-    for field in ("client_addr", "client_mac", "server_addr", "server_mac", "resource", "details"):
+    for field in ("client_addr", "resource", "details"):
         value = data.get(field)
         if value is not None and not isinstance(value, str):
             raise ValueError(field + " must be text")
         values[field] = value or ("" if field == "details" else None)
     values["user_id"] = parse_uuid(data["user_id"], "user_id") if data.get("user_id") is not None else None
-    if values["client"] == "browser":
-        values["client_mac"] = None
+    if values["client"] != "browser":
+        values["client_addr"] = None
     return values
 
 
@@ -126,7 +126,7 @@ def logs():
 
 def trace_summary(trace_id, rows):
     components = sorted({value for row in rows for value in (row.client, row.server)} - {"browser"})
-    browser = [row for row in rows if row.reporter == "proxy" and row.client == "browser"]
+    browser = [row for row in rows if row.client == "browser"]
     return {"id": trace_id, "started": rows[0].timestamp, "count": len(rows), "components": components,
             "user_id": next((row.user_id for row in rows if row.user_id), None),
             "status": browser[-1].status if browser else None}

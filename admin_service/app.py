@@ -121,7 +121,7 @@ def order_printing(exam_id):
         try:
             url = PRINTING_URL.rstrip("/") + "/api"
             with xmlrpc.client.ServerProxy(url, headers=tuple(standard_headers().items())) as printing:
-                reply = logged_xmlrpc(url, "print_resolution_sheets", lambda: printing.print_resolution_sheets(
+                reply = logged_xmlrpc("print_resolution_sheets", lambda: printing.print_resolution_sheets(
                     exam.id, exam.course, exam.date.isoformat(), n_students,
                     g.user_id or ORDERED_BY_UNKNOWN), resource="exams/" + exam.id)
         except xmlrpc.client.Fault as e:
@@ -251,7 +251,7 @@ def api_exam_sheets(exam_id):
     try:
         url = PRINTING_URL + "/api"
         with xmlrpc.client.ServerProxy(url, headers=tuple(standard_headers().items())) as printing:
-            sheets = logged_xmlrpc(url, "exam_sheets", lambda: printing.exam_sheets(exam_id),
+            sheets = logged_xmlrpc("exam_sheets", lambda: printing.exam_sheets(exam_id),
                                    resource="exams/" + exam_id)
         if not isinstance(sheets, list):
             raise ValueError
