@@ -1,11 +1,9 @@
-import functools
 import io
 import os
 import sys
-import time
 from datetime import datetime
 
-from flask import Flask, g, jsonify, redirect, render_template, request, send_file, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_file, url_for
 from flask_xmlrpcre.xmlrpcre import Fault, XMLRPCHandler
 
 import tracing
@@ -29,35 +27,12 @@ handler = XMLRPCHandler("api")
 handler.connect(app, "/api")
 
 
-def logged_call(function):
-    """XML-RPC function that also writes Printing's own log record of the call."""
-    @functools.wraps(function)
-    def wrapper(*args):
-        status, details = 200, ""
-        try:
-            return function(*args)
-        except Exception as error:
-            status, details = 500, str(error)
-            raise
-        finally:
-            exam_uuid = tracing.valid_uuid(args[0] if args else None)
-            record = tracing.hop_record("printing", request.url_root, "XML-RPC", function.__name__,
-                                        g.started_at, int((time.perf_counter() - g.started_clock) * 1000), status,
-                                        resource="exams/" + exam_uuid if exam_uuid else None, details=details,
-                                        client="admin", client_addr=request.remote_addr)
-            record["server"] = "printing"
-            tracing.post_record(record)
-    return wrapper
-
-
 @handler.register
-@logged_call
 def print_resolution_sheets(exam_id, course, date, n_students, ordered_by):
     return create_print_job(exam_id, course, date, n_students, ordered_by)
 
 
 @handler.register
-@logged_call
 def exam_sheets(exam_id):
     """Sheet ids of a printed exam, in the order they appear in the PDF."""
     if not isinstance(exam_id, str):
