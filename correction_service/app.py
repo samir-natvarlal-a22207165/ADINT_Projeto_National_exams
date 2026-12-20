@@ -120,9 +120,14 @@ def assignments():
 
 
 def read_upload(data, exam_id):
+    """(usable sheets, warnings, problems) of an uploaded scan.
+
+    The problems list the pages and sheets of the PDF that could not be used;
+    the sheets that could are still returned.
+    """
     result = split_scan(data)
-    if result.incomplete_reason:
-        return [], [], result.incomplete_reason
+    if not result:
+        return [], [], result.problems
     printed = admin_get("/api/exams/%s/sheets" % exam_id)
     try:
         if not isinstance(printed, list):
@@ -147,7 +152,7 @@ def read_upload(data, exam_id):
         else:
             seen[sheet_id] = position
             sheets.append((sheet_id, pngs))
-    return sheets, warnings, None
+    return sheets, warnings, result.problems
 
 
 def find_conflicts(sheets):
@@ -210,26 +215,30 @@ def upload_scan():
             data = file.read()
             if not data:
                 raise InvalidPdfError("The file is empty.")
-            sheets, warnings, incomplete_reason = read_upload(data, exam_id)
+            sheets, warnings, problems = read_upload(data, exam_id)
             filename = stored_name(file.filename)
         except ValueError as e:
             flash(str(e), "error")
         else:
             for warning in warnings:
                 flash(warning, "warning")
-            if incomplete_reason:
-                pdf = ExamCorrectionPdf(exam_id=exam_id, course=course, exam_date=exam_date,
-                                        filename=filename, pdf_file=data, confirmed=True,
-                                        complete=False, incomplete_reason=incomplete_reason)
-                db.session.add(pdf)
-                db.session.commit()
-                flash("The PDF was saved as incomplete: " + incomplete_reason, "warning")
-                return redirect(url_for("upload_scan"))
+            for problem in problems:
+                flash("Skipped: " + problem, "warning")
+            incomplete_reason = "; ".join(problems) or None
             if not sheets:
+                if incomplete_reason:
+                    pdf = ExamCorrectionPdf(exam_id=exam_id, course=course, exam_date=exam_date,
+                                            filename=filename, pdf_file=data, confirmed=True,
+                                            complete=False, incomplete_reason=incomplete_reason)
+                    db.session.add(pdf)
+                    db.session.commit()
+                    flash("The PDF was saved as incomplete, no sheet of it could be used.", "warning")
+                    return redirect(url_for("upload_scan"))
                 flash("No sheet of the PDF could be used, nothing was saved.", "error")
             else:
                 pdf = ExamCorrectionPdf(
-                    exam_id=exam_id, course=course, exam_date=exam_date, filename=filename, pdf_file=data, complete=True
+                    exam_id=exam_id, course=course, exam_date=exam_date, filename=filename, pdf_file=data,
+                    complete=not incomplete_reason, incomplete_reason=incomplete_reason
                 )
                 db.session.add(pdf)
                 conflicts = find_conflicts(sheets)
@@ -243,9 +252,10 @@ def upload_scan():
                     flash("The sheets could not be saved, try again.", "error")
                 else:
                     flash(
-                        "Uploaded '%s' for exam %s: %d sheet(s), %d question page(s)."
-                        % (pdf.filename, pdf.exam_label, len(sheets), len(sheets) * QUESTIONS),
-                        "ok",
+                        "Uploaded '%s' for exam %s: %d sheet(s), %d question page(s)%s."
+                        % (pdf.filename, pdf.exam_label, len(sheets), len(sheets) * QUESTIONS,
+                           "; the PDF was saved as incomplete" if incomplete_reason else ""),
+                        "warning" if incomplete_reason else "ok",
                     )
                     return redirect(url_for("upload_scan"))
     uploads = []
@@ -262,9 +272,9 @@ def confirm_upload(pdf_id):
         flash("That upload was already confirmed.", "error")
         return redirect(url_for("upload_scan"))
     try:
-        sheets, warnings, incomplete_reason = read_upload(pdf.pdf_file, pdf.exam_id)
-        if incomplete_reason or not sheets:
-            raise ValueError(incomplete_reason or "No sheet of the PDF could be used, nothing was saved.")
+        sheets, warnings, problems = read_upload(pdf.pdf_file, pdf.exam_id)
+        if not sheets:
+            raise ValueError("No sheet of the PDF could be used, nothing was saved.")
         for warning in warnings:
             flash(warning, "warning")
     except ValueError as e:

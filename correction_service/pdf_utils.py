@@ -31,10 +31,6 @@ class ScanResult(list):
         super().__init__(sheets)
         self.problems = list(problems)
 
-    @property
-    def incomplete_reason(self):
-        return "; ".join(self.problems) or None
-
 
 def corner_clips(rect):
     """Areas of a page where the QR code is searched, clockwise from the top left."""
@@ -121,7 +117,7 @@ def group_pages(labels):
 
 def sheet_problems(group):
     """Problems that keep a group of pages from being a usable sheet (empty if usable)."""
-    value, pages = group["value"], group["pages"]
+    value, pages = group["value"][:40], group["pages"]  # a QR code can hold anything
     if group["run"]:
         run = group["run"]
         if len(run) != SHEET_PAGES:
@@ -193,9 +189,7 @@ def split_scan(data):
                 black_out_corners(question_page)
             cover_qr_codes_with_gray_squares(question_pages)  # also what the detection finds, for skewed scans
             result.append((position, group["value"], [page_png(q) for q in question_pages]))
-        if problems:
-            return ScanResult(problems=problems)
-        return ScanResult(result)
+        return ScanResult(result, problems)
     except ScanError:
         raise
     except Exception as e:

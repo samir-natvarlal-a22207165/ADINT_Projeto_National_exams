@@ -5,6 +5,9 @@
   <strong>{{ conflicts | length }} sheet(s) of '{{ pdf.filename }}' (exam {{ pdf.exam_label }}) already exist.</strong>
   Overwriting replaces their pages and deletes the grades already given to them.
 </div>
+{% if not pdf.complete %}
+<p>This PDF is incomplete: {{ pdf.incomplete_reason }}. Only its usable sheets are saved.</p>
+{% endif %}
 <table>
   <thead><tr><th>Sheet</th><th>Previous upload</th><th>Uploaded on</th><th>Graded answers</th></tr></thead>
   <tbody>
