@@ -58,7 +58,6 @@ ACCESS = {
         ("correction", rf"/corrections/{UUID}", ANY),
         ("correction", rf"/corrections/{UUID}/image\.png", GET),
         ("correction", r"/corrected", GET),
-        *PRESENCE,
     ],
     "student": [("admin", r"/students", GET), ("grades", r"/", GET), ("grades", r"/grades", GET),
                 ("grades", rf"/exams/{UUID}/scan\.pdf", GET)],
@@ -82,7 +81,6 @@ MENU = {
     "professor": [
         ("Answers to correct", "/correction/corrections"),
         ("Corrected answers", "/correction/corrected"),
-        ("Exam presence", "/presence/"),
     ],
     "student": [("My exams", "/admin/students"), ("My grades", "/grades/grades")],
     "exam invigilator": [("Exam presence", "/presence/")],
