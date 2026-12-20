@@ -139,8 +139,7 @@ def logged_request(method, url, callee, *, component=None, trace_id=None, user_i
                             int((time.perf_counter() - clock) * 1000), status,
                             trace_id=headers["X-Trace-Id"], user_id=headers.get("X-User-Id"), details=details)
         record["server"] = callee
-        if callee != "log":
-            post_record(record)
+        post_record(record)
 
 
 def logged_xmlrpc(url, endpoint, call, *, resource=None):
