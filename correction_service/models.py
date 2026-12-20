@@ -1,10 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask_sqlalchemy import SQLAlchemy
 
 from utils import new_id
 
 db = SQLAlchemy()
+
+
+def utc_now():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 MAX_GRADE_PER_QUESTION = 5
 
 
@@ -41,7 +45,7 @@ class ExamCorrectionPdf(ExamMixin, db.Model):
 
     id = db.Column(db.String(36), primary_key=True, default=new_id)
     filename = db.Column(db.String(255), nullable=False)
-    uploaded_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    uploaded_at = db.Column(db.DateTime, nullable=False, default=utc_now)
     confirmed = db.Column(db.Boolean, nullable=False, default=False)
     complete = db.Column(db.Boolean, nullable=False, default=True)
     incomplete_reason = db.Column(db.Text, nullable=True)

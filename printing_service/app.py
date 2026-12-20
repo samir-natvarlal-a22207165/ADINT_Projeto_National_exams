@@ -10,7 +10,7 @@ from flask_xmlrpcre.xmlrpcre import Fault, XMLRPCHandler
 
 import tracing
 
-from models import PrintJob, ResolutionSheet, db
+from models import PrintJob, ResolutionSheet, db, utc_now
 from pdf_utils import build_resolution_pdf
 from utils import UUIDConverter, parse_uuid
 
@@ -95,7 +95,7 @@ def create_print_job(exam_id, course, date, n_students, ordered_by):
             ordered_by = parse_uuid(ordered_by, "ordered_by")
         except ValueError as error:
             raise Fault(5, str(error))
-    now = datetime.now()
+    now = utc_now()
     filename = "exam-%s_%s_user-%s.pdf" % (exam_id, now.strftime("%Y%m%d-%H%M%S"), ordered_by or "unknown")
     job = PrintJob(exam_id=exam_id, course=course, date=exam_date, created_at=now,
                    filename=filename, pdf_file=b"")

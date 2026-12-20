@@ -9,7 +9,7 @@
 <p>This PDF is incomplete: {{ pdf.incomplete_reason }}. Only its usable sheets are saved.</p>
 {% endif %}
 <table>
-  <thead><tr><th>Sheet</th><th>Previous upload</th><th>Uploaded on</th><th>Graded answers</th></tr></thead>
+  <thead><tr><th>Sheet</th><th>Previous upload</th><th>Uploaded on (UTC)</th><th>Graded answers</th></tr></thead>
   <tbody>
   {% for sheet_id, previous, graded in conflicts %}
     <tr>

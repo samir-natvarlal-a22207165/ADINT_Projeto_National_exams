@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.utils import secure_filename
 
 from grades_sync import mark_pending, send_pending
-from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db
+from models import MAX_GRADE_PER_QUESTION, ExamCorrectionPdf, ProfessorAssignment, QuestionCorrection, db, utc_now
 from pdf_utils import QUESTIONS, InvalidPdfError, split_scan
 from tracing import init_tracing, logged_request
 from utils import UUIDConverter, parse_positive_int, parse_uuid
@@ -195,7 +195,7 @@ def stored_name(original):
     name = secure_filename(original or "") or "scan.pdf"
     if not name.lower().endswith(".pdf"):
         name += ".pdf"
-    return "%s_user-%s_%s" % (datetime.now().strftime("%Y%m%d-%H%M%S"), parse_uuid(request.headers.get("X-User-Id"), "uploader identifier"), name)
+    return "%s_user-%s_%s" % (utc_now().strftime("%Y%m%d-%H%M%S"), parse_uuid(request.headers.get("X-User-Id"), "uploader identifier"), name)
 
 
 @app.route("/upload", methods=["GET", "POST"])
