@@ -418,15 +418,5 @@ def not_found(error):
     return error
 
 
-@app.route("/scans")
-def scans():
-    exams = {}
-    for c in QuestionCorrection.query.order_by(
-        QuestionCorrection.exam_id, QuestionCorrection.course, QuestionCorrection.sheet_id, QuestionCorrection.question_number
-    ).all():
-        exams.setdefault(c.exam_label, {}).setdefault(c.sheet_id, []).append(c)
-    return render_template("scans.html", exams=exams)
-
-
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=5004, debug=True)

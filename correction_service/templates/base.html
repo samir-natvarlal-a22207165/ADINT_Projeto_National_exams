@@ -26,7 +26,6 @@
     <a href="{{ url_for('upload_scan') }}">Upload scan</a>
     <a href="{{ url_for('list_assigned') }}">Answers to correct</a>
     <a href="{{ url_for('list_corrected') }}">Corrected answers</a>
-    <a href="{{ url_for('scans') }}">Scans and corrections</a>
   </nav>
   {% for category, message in get_flashed_messages(with_categories=true) %}
     <div class="msg {{ category }}">{{ message }}</div>
