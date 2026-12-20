@@ -102,7 +102,13 @@ def register(exam_id):
     if number is None:
         return error("student_number must be a positive integer up to %d" % MAX_INT, 400)
     try:
-        sheet_id = parse_uuid(body["sheet_id"], "sheet_id")
+        # the QR code of a page holds "<sheet id>:<page>"; only the sheet id is kept
+        raw_sheet = body["sheet_id"]
+        if isinstance(raw_sheet, str) and ":" in raw_sheet:
+            raw_sheet, page = raw_sheet.rsplit(":", 1)
+            if not (page.isascii() and page.isdecimal()):
+                raise ValueError
+        sheet_id = parse_uuid(raw_sheet, "sheet_id")
     except ValueError:
         return error("The QR code is not a resolution sheet identifier", 400)
     refused = duplicate(exam_id, number, sheet_id)

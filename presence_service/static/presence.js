@@ -124,7 +124,8 @@ function startScanner() {
   var scanner = new Html5QrcodeScanner("reader",
     { fps: 10, qrbox: 200, formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE] }, false);
   scanner.render(function (text) {
-    sheetInput.value = text;
+    // the QR code of a page is "<sheet id>:<page>"; the sheet id is what is registered
+    sheetInput.value = text.split(":")[0];
   }, function () {});
 }
 
