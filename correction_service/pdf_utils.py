@@ -14,6 +14,7 @@ SHEET_PAGES = QUESTIONS + 1
 CORNER_FRACTION = 0.16  # of the page width: the QR codes take 90 of 612 points, the title starts after 100
 GRAY = (0.5, 0.5, 0.5)
 RENDER_SCALES = (2, 3, 4, 5, 6)  # the QR codes are small, a retry at a higher scale reads most of the missed ones
+COVER_MARGIN = 1.1  # the grey square over a QR code left uncovered is this much larger than the code
 
 
 class ScanError(ValueError):
@@ -43,6 +44,12 @@ def corner_clips(rect):
     ]
 
 
+def render_gray(page, scale, clip=None):
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip, colorspace=pymupdf.csRGB, alpha=False)
+    image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
+    return cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+
+
 def read_qr_value(page):
     """Value of the QR code of a page, or None.
 
@@ -56,14 +63,7 @@ def read_qr_value(page):
     for detector, scales in ((aruco, RENDER_SCALES[:1]), (classic, RENDER_SCALES)):
         for scale in scales:
             for clip in corner_clips(page.rect):
-                pixmap = page.get_pixmap(
-                    matrix=pymupdf.Matrix(scale, scale),
-                    clip=clip,
-                    colorspace=pymupdf.csRGB,
-                    alpha=False,
-                )
-                image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
-                value, _, _ = detector.detectAndDecode(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
+                value, _, _ = detector.detectAndDecode(render_gray(page, scale, clip))
                 if value:
                     return value
     return None
@@ -154,6 +154,34 @@ def black_out_corners(page_document):
             page.draw_rect(pymupdf.Rect(x, y, x + side, y + side), color=None, fill=GRAY, overlay=True)
 
 
+def find_qr_codes(page):
+    """Boxes (in page coordinates) of the QR codes that can still be detected in the corners of a page.
+
+    Detection only, nothing is decoded. Both detectors are used, as read_qr_value does.
+    """
+    boxes = []
+    for detector in (cv2.QRCodeDetectorAruco(), cv2.QRCodeDetector()):
+        for clip in corner_clips(page.rect):
+            found, quadrilaterals = detector.detectMulti(render_gray(page, 2, clip))
+            for points in (quadrilaterals if found else ()):
+                xs, ys = points[:, 0] / 2 + clip.x0, points[:, 1] / 2 + clip.y0  # pixels at scale 2 -> page points
+                boxes.append(pymupdf.Rect(float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())))
+    return boxes
+
+
+def cover_remaining_qr_codes(page_document):
+    """Cover with grey squares the QR codes that the corner squares of a page missed (a shifted or scaled scan)."""
+    page = page_document[0]
+    boxes = find_qr_codes(page)
+    grow = (COVER_MARGIN - 1) / 2
+    for box in boxes:
+        box = pymupdf.Rect(box.x0 - box.width * grow, box.y0 - box.height * grow,
+                           box.x1 + box.width * grow, box.y1 + box.height * grow)
+        page.draw_rect(box, color=None, fill=GRAY, overlay=True)
+    if boxes:
+        cover_qr_codes_with_gray_squares([page_document])  # one more attempt, by the detection of process_student_answers
+
+
 def split_scan(data):
     """Find the resolution sheets of a scanned pdf; reject unreadable pdfs.
 
@@ -190,7 +218,7 @@ def split_scan(data):
             question_pages = [pages[group["pages"][number][0] - 1] for number in range(2, SHEET_PAGES + 1)]
             for question_page in question_pages:
                 black_out_corners(question_page)
-            cover_qr_codes_with_gray_squares(question_pages)  # also what the detection finds, for skewed scans
+                cover_remaining_qr_codes(question_page)  # only for what the squares missed, the detection is slow
             result.append((position, group["value"], [page_png(q) for q in question_pages]))
         return ScanResult(result, problems)
     except ScanError:
