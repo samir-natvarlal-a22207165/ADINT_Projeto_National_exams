@@ -177,12 +177,15 @@ def cover_boxes(page_document, boxes):
 def cover_qr_codes(question_pages):
     """Hide the QR codes of the question pages (one-page documents, modified in place).
 
+    A page with a /Rotate attribute (a sideways scan) is first made upright.
     1. Main: cover_qr_codes_with_gray_squares of process_student_answers, on all the pages.
     2. Check: look at the four corners of each page again (find_qr_codes).
     3. Fallback, only for the pages where a QR code is still visible (the teacher's
        detection finds nothing in printed pdfs): grey squares over the detected
        codes and over the four corners (black_out_corners).
     """
+    for page_document in question_pages:
+        page_document[0].remove_rotation()  # a /Rotate page is drawn on unrotated coordinates, away from the codes
     cover_qr_codes_with_gray_squares(question_pages)
     for page_document in question_pages:
         boxes = find_qr_codes(page_document[0])
