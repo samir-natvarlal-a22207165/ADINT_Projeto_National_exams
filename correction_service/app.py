@@ -393,10 +393,14 @@ def sheet_pdf(sheet_id):
 @app.route("/api/exam-stats")
 def exam_stats():
     exams = {}
+    pdfs_with_pages = {pdf_id for (pdf_id,) in db.session.query(QuestionCorrection.pdf_id).distinct()}
     for pdf in ExamCorrectionPdf.query.filter_by(confirmed=True).all():
         entry = exams.setdefault(pdf.exam_id, {"exam_id": pdf.exam_id, "pdfs_complete": 0,
                                               "pdfs_incomplete": 0, "sheets_received": 0, "sheets_corrected": 0})
-        entry["pdfs_complete" if pdf.complete else "pdfs_incomplete"] += 1
+        if not pdf.complete:
+            entry["pdfs_incomplete"] += 1
+        elif pdf.id in pdfs_with_pages:  # a complete pdf whose sheets were all replaced by later uploads does not count
+            entry["pdfs_complete"] += 1
     sheets = {}
     for answer in QuestionCorrection.query.join(ExamCorrectionPdf).filter(ExamCorrectionPdf.confirmed.is_(True)).all():
         sheets.setdefault((answer.exam_id, answer.sheet_id), {})[answer.question_number] = answer.evaluated
