@@ -17,5 +17,6 @@ class LogRecord(db.Model):
     endpoint = db.Column(db.Text, nullable=False)
     status = db.Column(db.Integer, nullable=True)
     user_id = db.Column(db.String(36), nullable=True, index=True)
+    user_login = db.Column(db.String(40), nullable=True, index=True)
     resource = db.Column(db.Text, nullable=True)
     details = db.Column(db.Text, nullable=False, default="")

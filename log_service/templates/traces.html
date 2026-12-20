@@ -2,12 +2,12 @@
 {% block content %}
 <h2>Traces</h2>
 <table class="logs">
-  <thead><tr><th>Trace</th><th>Start</th><th>Records</th><th>Components</th><th>User</th><th>Final status</th></tr></thead>
+  <thead><tr><th>Trace</th><th>Start</th><th>Records</th><th>Components</th><th>User</th><th>Login</th><th>Final status</th></tr></thead>
   <tbody>
   {% for trace in traces %}
     <tr><td><a href="{{ url_for('logs', trace_id=trace.id) }}">{{ trace.id }}</a></td><td>{{ trace.started }}</td>
-    <td>{{ trace.count }}</td><td>{{ trace.components|join(', ') }}</td><td>{{ trace.user_id or '' }}</td><td>{{ trace.status if trace.status is not none else '' }}</td></tr>
-  {% else %}<tr><td colspan="6">No traces.</td></tr>{% endfor %}
+    <td>{{ trace.count }}</td><td>{{ trace.components|join(', ') }}</td><td>{{ trace.user_id or '' }}</td><td>{{ trace.login or '' }}</td><td>{{ trace.status if trace.status is not none else '' }}</td></tr>
+  {% else %}<tr><td colspan="7">No traces.</td></tr>{% endfor %}
   </tbody>
 </table>
 <p>{% if pagination.has_prev %}<a href="/traces?page={{ pagination.prev_num }}">Previous</a>{% endif %}

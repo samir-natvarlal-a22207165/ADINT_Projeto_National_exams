@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 from datetime import datetime, timezone
+from urllib.parse import unquote
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from sqlalchemy import false, func
@@ -16,7 +17,7 @@ BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 COMPONENTS = {"browser", "proxy", "user", "admin", "printing", "correction", "grades", "presence", "log"}
 METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "XML-RPC"}
 TEXT_FIELDS = ("timestamp", "trace_id", "client", "client_addr", "server", "method", "endpoint", "status",
-               "user_id", "resource", "duration_ms", "details")
+               "user_id", "user_login", "resource", "duration_ms", "details")
 FILE_LOCK = threading.Lock()
 app = Flask(__name__)
 app.url_map.converters["uuid"] = UUIDConverter
@@ -65,6 +66,10 @@ def parse_record(data):
         if value is not None and not isinstance(value, str):
             raise ValueError(field + " must be text")
         values[field] = value or ("" if field == "details" else None)
+    login = data.get("user_login")
+    if login is not None and (not isinstance(login, str) or len(login.strip()) > 40):
+        raise ValueError("user_login must be text of at most 40 characters")
+    values["user_login"] = (login or "").strip().lower() or None
     values["user_id"] = parse_uuid(data["user_id"], "user_id") if data.get("user_id") is not None else None
     if values["client"] != "browser":
         values["client_addr"] = None
@@ -105,9 +110,17 @@ def index():
     return redirect(url_for("logs"))
 
 
+@app.context_processor
+def my_identity():
+    return {"my_id": request.headers.get("X-User-Id"), "my_name": unquote(request.headers.get("X-User-Name", ""))}
+
+
 @app.route("/logs")
 def logs():
     query = db.session.query(LogRecord)
+    login = request.args.get("login", "").strip().lower()
+    if login:
+        query = query.filter(LogRecord.trace_id.in_(db.session.query(LogRecord.trace_id).filter(LogRecord.user_login == login)))
     try:
         page = parse_positive_int(request.args.get("page", "1"), "page")
         for field in ("trace_id", "user_id", "client", "server", "method", "status"):
@@ -124,7 +137,8 @@ def logs():
         flash(str(error), "error")
         page, query = 1, query.filter(false())
     pagination = query.order_by(LogRecord.timestamp.desc(), LogRecord.id.desc()).paginate(page=page, per_page=100, error_out=False)
-    return render_template("logs.html", records=pagination.items, pagination=pagination, fields=TEXT_FIELDS)
+    return render_template("logs.html", records=pagination.items, pagination=pagination, fields=TEXT_FIELDS,
+                           filtered=any(request.args.get(name) for name in ("login", "trace_id", "user_id", "client", "server", "method", "status")))
 
 
 def trace_summary(trace_id, rows):
@@ -132,6 +146,7 @@ def trace_summary(trace_id, rows):
     browser = [row for row in rows if row.client == "browser"]
     return {"id": trace_id, "started": rows[0].timestamp, "count": len(rows), "components": components,
             "user_id": next((row.user_id for row in rows if row.user_id), None),
+            "login": next((row.user_login for row in rows if row.user_login), None),
             "status": browser[-1].status if browser else None}
 
 

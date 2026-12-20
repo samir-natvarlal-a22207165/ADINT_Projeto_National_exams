@@ -1,13 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Logs</h2>
+<details{% if filtered %} open{% endif %}><summary>Filters</summary>
 <form method="get">
+  <label for="login">Username / student number</label>
+  <input name="login" id="login" value="{{ request.args.get('login', '') }}">
   {% for field in ('trace_id', 'user_id', 'client', 'server', 'method', 'status') %}
   <label for="{{ field }}">{{ field }}</label>
   <input name="{{ field }}" id="{{ field }}" value="{{ request.args.get(field, '') }}">
   {% endfor %}
   <p><button type="submit">Filter</button><a href="/logs">Clear</a></p>
 </form>
+</details>
 <table class="logs">
   <thead><tr>{% for field in fields %}<th>{{ field }}</th>{% endfor %}</tr></thead>
   <tbody>

@@ -25,6 +25,7 @@
 <body>
   <h1>Log Service</h1>
   <nav><a href="/logs">Logs</a><a href="/traces">Traces</a></nav>
+  {% if my_id %}<p>My ID: <code>{{ my_id }}</code>{% if my_name %} ({{ my_name }}){% endif %}</p>{% endif %}
   {% for category, message in get_flashed_messages(with_categories=true) %}
     <div class="msg {{ category }}">{{ message }}</div>
   {% endfor %}

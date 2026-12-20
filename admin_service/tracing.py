@@ -70,7 +70,7 @@ def post_record(record):
 
 
 def hop_record(client, server, method, endpoint, started, duration_ms, status, *, trace_id=None,
-               user_id=None, resource=None, details="", client_addr=None):
+               user_id=None, resource=None, details="", client_addr=None, user_login=None):
     context = g if has_request_context() else {}
     return {"trace_id": trace_id or context.get("trace_id") or str(uuid.uuid4()),
             "timestamp": started.isoformat(), "duration_ms": duration_ms,
@@ -78,7 +78,7 @@ def hop_record(client, server, method, endpoint, started, duration_ms, status, *
             "method": method, "endpoint": endpoint, "status": status,
             "user_id": user_id if user_id is not None else context.get("user_id"),
             "resource": resource if resource is not None else resource_from_path(endpoint),
-            "details": details}
+            "details": details, "user_login": user_login}
 
 
 def logged_request(method, url, callee, *, component=None, trace_id=None, user_id=None,
@@ -162,8 +162,9 @@ def init_tracing(app, component, browser=False):
         direct_browser = component == "proxy" or (component == "user" and not request.path.startswith("/api/"))
         if browser and direct_browser:
             user_id = session.get("user", {}).get("id") or session.get("user_id")
+            user_login = session.get("user", {}).get("login") if component == "proxy" else getattr(g.get("current_user"), "login", None)
             post_record(hop_record("browser", component, request.method, request.path, g.started_at,
                                    int((time.perf_counter() - g.started_clock) * 1000), response.status_code,
                                    user_id=user_id, resource=g.get("log_resource"), details=g.get("log_details", ""),
-                                   client_addr=request.remote_addr or ""))
+                                   client_addr=request.remote_addr or "", user_login=user_login))
         return response
