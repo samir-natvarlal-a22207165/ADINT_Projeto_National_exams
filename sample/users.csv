@@ -1,0 +1,41 @@
+name,login,password,role,student_number,is_superuser
+Ana Silva,ana.admin,example-only,administrator,,false
+Bruno Carvalho,bruno.admin,example-only,administrator,,false
+Teresa Duarte,teresa.admin,example-only,administrator,,false
+Rui Costa,rui.professor,example-only,professor,,false
+Marta Reis,marta.professor,example-only,professor,,false
+Helena Vaz,helena.professor,example-only,professor,,false
+Jorge Matos,jorge.professor,example-only,professor,,false
+Sofia Antunes,sofia.professor,example-only,professor,,false
+Carlos Matos,carlos.invigilator,example-only,exam invigilator,,false
+Patrícia Lima,patricia.invigilator,example-only,exam invigilator,,false
+Afonso Ferreira,,example-only,student,10001,false
+Beatriz Santos,,example-only,student,10002,false
+Carolina Oliveira,,example-only,student,10003,false
+Diogo Martins,,example-only,student,10004,false
+Eduarda Rodrigues,,example-only,student,10005,false
+Francisco Sousa,,example-only,student,10006,false
+Gabriela Fernandes,,example-only,student,10007,false
+Henrique Gonçalves,,example-only,student,10008,false
+Inês Lopes,,example-only,student,10009,false
+João Pinto,,example-only,student,10010,false
+Leonor Carvalho,,example-only,student,10011,false
+Miguel Almeida,,example-only,student,10012,false
+Natália Ribeiro,,example-only,student,10013,false
+Óscar Marques,,example-only,student,10014,false
+Patrícia Teixeira,,example-only,student,10015,false
+Ricardo Moreira,,example-only,student,10016,false
+Sara Correia,,example-only,student,10017,false
+Tomás Mendes,,example-only,student,10018,false
+Vera Nunes,,example-only,student,10019,false
+André Cardoso,,example-only,student,10020,false
+Bárbara Pereira,,example-only,student,10021,false
+Cláudio Gomes,,example-only,student,10022,false
+Daniela Batista,,example-only,student,10023,false
+Eduardo Monteiro,,example-only,student,10024,false
+Filipa Cunha,,example-only,student,10025,false
+Gonçalo Barbosa,,example-only,student,10026,false
+Helena Araújo,,example-only,student,10027,false
+Ivo Tavares,,example-only,student,10028,false
+Joana Machado,,example-only,student,10029,false
+Luís Pires,,example-only,student,10030,false

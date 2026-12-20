@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs the requirements of the eight services, starts them on free ports
 # (all on 127.0.0.1, with one shared internal key), creates the superuser and
-# optionally fills the databases from the sample CSV files.
+# optionally fills the databases with the sample data (sample/).
 #
 #   ./run.sh        ask before filling the databases
 #   ./run.sh -y     fill them without asking
@@ -147,58 +147,14 @@ for pair in "log_service $LOG_PORT" "user_service $USER_PORT" "admin_service $AD
     wait_for $pair || exit 1
 done
 
-# --- fill the databases from the CSV files -------------------------------
+# --- fill the databases with the sample data ----------------------------
 populate() {
-    "$PY" - "$SUPERUSER_LOGIN" "$SUPERUSER_PASSWORD" <<'EOF'
-import csv, datetime, io, os, re, sys
-import requests
-
-login, password = sys.argv[1:3]
-user, proxy, admin = os.environ["USER_URL"], "http://127.0.0.1:%s" % os.environ["PROXY_PORT"], os.environ["ADMIN_URL"]
-key = {"X-Internal-Key": os.environ["INTERNAL_KEY"]}
-
-print("Users (user_service/sample_users.csv)...")
-su = requests.Session()
-su.post(user + "/login", data={"login": login, "password": password})
-with open("user_service/sample_users.csv", "rb") as f:
-    page = su.post(user + "/users/bulk", files={"file": ("sample_users.csv", f, "text/csv")}).text
-found = re.findall(r"\d+ user\(s\) added|\d+ row\(s\) skipped", page)
-print("  " + (", ".join(found) or "no answer from the user service (wrong superuser password?)"))
-
-exams = requests.get(admin + "/api/exams", headers=key).json()
-if exams:
-    print("Exams already exist, nothing scheduled.")
-    sys.exit(0)
-admin_user = next((u for u in requests.get(user + "/api/users", params={"role": "administrator"}, headers=key).json()
-                   if u["login"] == "ana.admin"), None)
-if admin_user is None:
-    print("The sample administrator ana.admin does not exist, nothing scheduled.")
-    sys.exit(0)
-browser = requests.Session()
-browser.post(proxy + "/login", data={"login": "ana.admin", "password": "example-only"})
-exam_date = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
-browser.post(proxy + "/admin/exams/schedule", data={"course": "Sample course", "date": exam_date})
-exam_id = requests.get(admin + "/api/exams", headers=key).json()[0]["id"]
-print("Exam %s ('Sample course', %s) scheduled to enroll the students in." % (exam_id, exam_date))
-
-# the proxy refuses the whole file if one number is unknown, so only existing students are sent
-known = {u["student_number"] for u in requests.get(user + "/api/users", params={"role": "student"}, headers=key).json()}
-with open("admin_service/sample_students.csv", newline="", encoding="utf-8-sig") as f:
-    numbers = [row["student_number"].strip() for row in csv.DictReader(f)]
-numbers = [n for n in numbers if n.isdecimal() and int(n) in known]
-out = io.StringIO()
-out.write("student_number\n" + "".join(n + "\n" for n in numbers))
-print("Students (admin_service/sample_students.csv, %d known) in exam %s..." % (len(numbers), exam_id))
-page = browser.post(proxy + "/admin/exams/%s/enroll" % exam_id,
-                    files={"file": ("students.csv", out.getvalue().encode(), "text/csv")}).text
-found = re.findall(r"\d+ student\(s\) enrolled, \d+ already enrolled", page)
-print("  " + (", ".join(found) or "no answer from the admin service"))
-EOF
+    "$PY" sample/populate.py "$SUPERUSER_LOGIN" "$SUPERUSER_PASSWORD"
 }
 
 if [ "$POPULATE" = ask ]; then
     if [ -t 0 ]; then
-        read -r -p "Fill the databases from the sample CSV files? [y/N] " answer
+        read -r -p "Fill the databases with the sample data (sample/)? [y/N] " answer
         case "$answer" in [yY]*) POPULATE=yes ;; *) POPULATE=no ;; esac
     else
         POPULATE=no
@@ -217,8 +173,8 @@ Services running (logs in logs/):
   Grades service      http://127.0.0.1:$GRADES_PORT
   Presence service    http://127.0.0.1:$PRESENCE_PORT
   Log service         http://127.0.0.1:$LOG_PORT
-Sample users (-y): ana.admin, rui.professor, marta.professor, 10001, 10002, carlos.invigilator
-                   (password: example-only)
+Sample users (-y): ana.admin (administrator), rui.professor, carlos.invigilator, students 10001 to 10030
+                   (password: example-only; all logins are in sample/users.csv)
 
 Press Ctrl+C to stop them.
 EOF
