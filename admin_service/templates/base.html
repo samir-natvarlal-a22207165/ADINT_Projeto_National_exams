@@ -25,7 +25,6 @@
     <a href="{{ url_for('list_exams') }}">Exams</a>
     <a href="{{ url_for('schedule_exam') }}">Schedule an exam</a>
     <a href="{{ url_for('enrollments') }}">Student enrollments</a>
-    <a href="{{ url_for('printed_exams') }}">Resolution sheets</a>
     <a href="{{ url_for('dashboard') }}">Dashboard</a>
   </nav>
   {% for category, message in get_flashed_messages(with_categories=true) %}

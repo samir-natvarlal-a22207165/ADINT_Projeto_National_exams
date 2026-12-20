@@ -1,8 +1,0 @@
-{% extends "base.html" %}
-{% block content %}
-<h2>Sheets for exam {{ exam_id }}</h2>
-<table><thead><tr><th>Sheet</th><th>Identifier</th></tr></thead><tbody>
-{% for sheet in sheets %}<tr><td>{{ loop.index }}</td><td>{{ sheet }}</td></tr>{% endfor %}
-</tbody></table>
-<p><a href="{{ url_for('download_sheets', exam_id=exam_id) }}">Download PDF</a></p>
-{% endblock %}

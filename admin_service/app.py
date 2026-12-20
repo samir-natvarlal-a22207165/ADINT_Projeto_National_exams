@@ -6,7 +6,7 @@ from datetime import date, datetime
 
 import requests
 
-from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, url_for
+from flask import Flask, flash, g, jsonify, redirect, render_template, request, url_for
 
 from models import Enrollment, Exam, db
 from tracing import init_tracing, logged_request, logged_xmlrpc, standard_headers
@@ -246,51 +246,6 @@ def api_exam_sheets(exam_id):
         return jsonify(response.json())
     except (requests.RequestException, ValueError):
         return jsonify(error="The printing service is not available"), 502
-
-
-def printing_get(path):
-    response = logged_request("GET", PRINTING_URL + path, "printing")
-    if response.status_code == 404:
-        abort(404)
-    if response.status_code != 200:
-        raise ValueError("The printing service is not available")
-    return response
-
-
-@app.route("/sheets")
-def printed_exams():
-    jobs = []
-    try:
-        jobs = printing_get("/api/exams").json()
-        if not isinstance(jobs, list):
-            raise ValueError
-    except (requests.RequestException, ValueError):
-        jobs = []
-        flash("The printing service is not available", "error")
-    return render_template("printed_exams.html", jobs=jobs)
-
-
-@app.route("/exams/<uuid:exam_id>/sheets")
-def printed_sheets(exam_id):
-    try:
-        sheets = printing_get("/api/exams/%s/sheets" % exam_id).json()
-        if not isinstance(sheets, list):
-            raise ValueError
-    except (requests.RequestException, ValueError):
-        return render_template("error.html", message="The printing service is not available"), 502
-    return render_template("sheets.html", exam_id=exam_id, sheets=sheets)
-
-
-@app.route("/exams/<uuid:exam_id>/sheets.pdf")
-def download_sheets(exam_id):
-    try:
-        upstream = printing_get("/api/exams/%s/sheets.pdf" % exam_id)
-    except (requests.RequestException, ValueError):
-        return render_template("error.html", message="The printing service is not available"), 502
-    response = Response(upstream.content, mimetype="application/pdf")
-    if "Content-Disposition" in upstream.headers:
-        response.headers["Content-Disposition"] = upstream.headers["Content-Disposition"]
-    return response
 
 
 def read_statistics(base_url, component, fields):
