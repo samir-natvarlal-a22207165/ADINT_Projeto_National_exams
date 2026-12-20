@@ -7,7 +7,7 @@ import re
 from urllib.parse import quote, urlsplit
 
 import requests
-from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
 
 from config import ACCESS, LOG_URL, MENU, SERVICES, SLOW, SLOW_TIMEOUT, USER_URL, VALIDATORS
 from tracing import init_tracing, logged_request
@@ -84,8 +84,10 @@ def authenticate(login, password):
     return {key: user[key] for key in ("id", "login", "name", "role", "is_superuser")}, None
 
 
-@app.route("/login", methods=["GET", "POST"])
+@app.route("/login", methods=["GET", "POST", "DELETE"])
 def login():
+    if request.method == "DELETE":
+        abort(405)
     target = safe_next(request.values.get("next"))
     if request.method == "POST":
         user, error = authenticate(request.form.get("login", "").strip(), request.form.get("password", ""))
@@ -102,8 +104,10 @@ def login():
     return render_template("login.html", next=target)
 
 
-@app.route("/logout", methods=["POST"])
+@app.route("/logout", methods=["GET", "POST", "DELETE"])
 def logout():
+    if request.method != "POST":
+        abort(405)
     session.clear()
     return redirect(url_for("login"))
 
@@ -228,9 +232,11 @@ def validate_professor():
 VALIDATOR_FUNCTIONS = {"enrollment": validate_enrollment, "professor": validate_professor}
 
 
-@app.route("/api/professors")
+@app.route("/api/professors", methods=["GET", "POST", "DELETE"])
 def professors():
     """Professors for the assignment form (Correction can not ask the User service itself)."""
+    if request.method != "GET":
+        abort(405)
     user = current_user()
     if user is None:
         g.log_details = "authentication required"

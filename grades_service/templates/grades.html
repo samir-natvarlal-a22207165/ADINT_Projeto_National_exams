@@ -9,12 +9,14 @@
     table { border-collapse: collapse; width: 100%; margin-top: 1rem; }
     th, td { border: 1px solid #ccc; padding: .4rem .6rem; text-align: left; }
     th { background: #f3f3f3; }
+    .scroll { overflow-x: auto; }
     .msg { padding: .5rem .8rem; border-radius: 4px; background: #fbe3e3; }
   </style>
 </head>
 <body>
   <h1>My grades</h1>
   {% for message in errors %}<div class="msg">{{ message }}</div>{% endfor %}
+  <div class="scroll">
   <table>
     <thead><tr><th>Course</th><th>Date</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Grade</th><th>Exam</th></tr></thead>
     <tbody>
@@ -30,9 +32,10 @@
         {% endif %}
       </tr>
     {% else %}
-      <tr><td colspan="8">No enrolled exams.</td></tr>
+      {% if not errors %}<tr><td colspan="8">No enrolled exams.</td></tr>{% endif %}
     {% endfor %}
     </tbody>
   </table>
+  </div>
 </body>
 </html>

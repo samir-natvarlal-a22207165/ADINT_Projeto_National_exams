@@ -48,6 +48,10 @@ $(document).ready(function () {
           .prop("selected", professor.login === input.val()).appendTo(select);
       });
       input.replaceWith(select);
+    },
+    error: function () {
+      $("<small>").addClass("muted").text("The professor list is not available; type the professor's login.")
+        .insertAfter($("#professor_login"));
     }
   });
 });

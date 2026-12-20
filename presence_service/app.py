@@ -34,7 +34,7 @@ class AdminUnavailable(Exception):
 
 @app.errorhandler(AdminUnavailable)
 def admin_unavailable(error):
-    return jsonify(error=ADMIN_DOWN), 502
+    return jsonify(error=str(error) or ADMIN_DOWN), 502
 
 
 def admin_get(path, expected=(200,)):
@@ -45,7 +45,13 @@ def admin_get(path, expected=(200,)):
     except (requests.RequestException, ValueError):
         raise AdminUnavailable
     if response.status_code not in expected:
-        raise AdminUnavailable
+        message = None
+        if response.status_code == 502:
+            try:
+                message = response.json()["error"]
+            except (ValueError, KeyError, TypeError):
+                pass
+        raise AdminUnavailable(message if isinstance(message, str) else "")
     return response.status_code, data
 
 
@@ -108,6 +114,8 @@ def register(exam_id):
     try:
         # the QR code of a page holds "<sheet id>:<page>"; only the sheet id is kept
         raw_sheet = body["sheet_id"]
+        if isinstance(raw_sheet, str):
+            raw_sheet = raw_sheet.strip()
         if isinstance(raw_sheet, str) and ":" in raw_sheet:
             raw_sheet, page = raw_sheet.rsplit(":", 1)
             if not (page.isascii() and page.isdecimal()):
@@ -149,7 +157,7 @@ def register(exam_id):
 def delete_attendance(attendance_id):
     attendance = db.session.query(Attendance).filter(Attendance.id == attendance_id).first()
     if attendance is None:
-        return error("not found", 404)
+        return error("This registration was already removed.", 404)
     # meant for fixing mistakes during the exam: only by who registered it, and only on that day
     if g.user_id is None or attendance.registered_by != g.user_id:
         return error("Only the invigilator who registered this student can remove the registration", 403)

@@ -6,7 +6,7 @@ import threading
 from datetime import datetime, timezone
 
 from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
-from sqlalchemy import func
+from sqlalchemy import false, func
 from werkzeug.exceptions import HTTPException
 
 from models import LogRecord, db
@@ -14,6 +14,7 @@ from utils import UUIDConverter, parse_positive_int, parse_uuid
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 COMPONENTS = {"browser", "proxy", "user", "admin", "printing", "correction", "grades", "presence", "log"}
+METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "XML-RPC"}
 TEXT_FIELDS = ("timestamp", "trace_id", "client", "client_addr", "server", "method", "endpoint", "status",
                "user_id", "resource", "duration_ms", "details")
 FILE_LOCK = threading.Lock()
@@ -116,10 +117,12 @@ def logs():
                     value = parse_uuid(value, field)
                 elif field == "status":
                     value = parse_positive_int(value, field)
+                elif (field in ("client", "server") and value not in COMPONENTS) or (field == "method" and value not in METHODS):
+                    raise ValueError("invalid " + field)
                 query = query.filter(getattr(LogRecord, field) == value)
     except ValueError as error:
         flash(str(error), "error")
-        page = 1
+        page, query = 1, query.filter(false())
     pagination = query.order_by(LogRecord.timestamp.desc(), LogRecord.id.desc()).paginate(page=page, per_page=100, error_out=False)
     return render_template("logs.html", records=pagination.items, pagination=pagination, fields=TEXT_FIELDS)
 
@@ -136,7 +139,8 @@ def trace_summary(trace_id, rows):
 def traces():
     try:
         page = parse_positive_int(request.args.get("page", "1"), "page")
-    except ValueError:
+    except ValueError as error:
+        flash(str(error), "error")
         page = 1
     grouped = db.session.query(LogRecord.trace_id, func.min(LogRecord.timestamp).label("started")).group_by(LogRecord.trace_id)
     pagination = grouped.order_by(func.min(LogRecord.timestamp).desc(), LogRecord.trace_id).paginate(page=page, per_page=50, error_out=False)

@@ -51,6 +51,13 @@ def admin_get(path):
         if path.endswith("/sheets"):
             return []
         raise ValueError("exam does not exist")
+    if response.status_code == 502:
+        try:
+            message = response.json()["error"]
+        except (ValueError, KeyError, TypeError):
+            message = None
+        if isinstance(message, str) and message:
+            raise ValueError(message)
     if response.status_code != 200:
         raise ValueError("The admin service is not available")
     try:

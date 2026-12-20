@@ -92,7 +92,7 @@ function register() {
     type: "POST",
     dataType: "json",
     contentType: "application/json",
-    data: JSON.stringify({ student_number: $("#number").val(), sheet_id: $("#sheet").val() }),
+    data: JSON.stringify({ student_number: $("#number").val(), sheet_id: $("#sheet").val().trim() }),
     success: function (attendance) {
       show("Registered student " + attendance.student_number + " with sheet " + attendance.sheet_id + ".");
       $("#number").val("");

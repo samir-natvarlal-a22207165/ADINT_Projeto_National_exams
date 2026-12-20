@@ -206,6 +206,9 @@ def split_scan(data):
         document = pymupdf.open(stream=data, filetype="pdf")
     except Exception:
         raise InvalidPdfError("The file is not a readable PDF.")
+    if not document.is_pdf:
+        document.close()
+        raise InvalidPdfError("The file is not a readable PDF.")
 
     pages = []
     try:

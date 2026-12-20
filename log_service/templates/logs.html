@@ -8,7 +8,7 @@
   {% endfor %}
   <p><button type="submit">Filter</button><a href="/logs">Clear</a></p>
 </form>
-<table>
+<table class="logs">
   <thead><tr>{% for field in fields %}<th>{{ field }}</th>{% endfor %}</tr></thead>
   <tbody>
   {% for record in records %}

@@ -131,8 +131,8 @@ def order_printing(exam_id):
                 flash("Printing for exam %s had already been ordered." % exam.id, "ok")
             else:
                 flash("Printing Service call failed: %s" % e.faultString, "error")
-        except (OSError, xmlrpc.client.ProtocolError) as e:
-            flash("Printing Service call failed: %s" % e, "error")
+        except (OSError, xmlrpc.client.ProtocolError):
+            flash("The printing service is not available, try again later.", "error")
         else:
             exam.printing_ordered = True
             db.session.commit()
@@ -168,7 +168,10 @@ def enrollments():
         query = query.filter(Exam.course == course)
 
     students = db.session.query(Enrollment.student_id, Enrollment.student_number).distinct().order_by(Enrollment.student_number).all()
-    courses = [c for (c,) in db.session.query(Exam.course).distinct().order_by(Exam.course)]
+    course_query = db.session.query(Exam.course).distinct().order_by(Exam.course)
+    if is_student:
+        course_query = course_query.join(Enrollment, Enrollment.exam_id == Exam.id).filter(Enrollment.student_id == student_id)
+    courses = [c for (c,) in course_query]
     return render_template(
         "enrollments.html",
         rows=query.all(),
