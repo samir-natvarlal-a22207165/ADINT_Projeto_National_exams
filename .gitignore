@@ -11,3 +11,4 @@ conftest.py
 logs/
 *.log
 .DS_Store
+tests/
