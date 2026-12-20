@@ -9,11 +9,10 @@ from sqlalchemy.exc import IntegrityError
 
 from models import ROLES, Administrator, Invigilator, Professor, Student, User, db
 from tracing import init_tracing
-from utils import UUIDConverter, parse_positive_int, parse_uuid, read_csv_upload
+from utils import parse_positive_int, parse_uuid, read_csv_upload
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 app = Flask(__name__)
-app.url_map.converters["uuid"] = UUIDConverter
 app.config["SECRET_KEY"] = os.environ.get("USER_SECRET_KEY") or os.urandom(32)
 app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + os.path.join(BASE_DIR, "users.sqlite")
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
@@ -42,20 +41,21 @@ def build_user(fields):
     role = (fields.get("role") or "").strip().lower()
     if role not in ROLES:
         raise ValueError("role must be one of: " + ", ".join(ROLES))
+    user_class = USER_CLASSES[role]
     number = parse_positive_int(fields.get("student_number"), "student number", required=False)
-    if number is not None and role != "student":
+    if number is not None and not user_class.has_student_number:
         raise ValueError("student number is only allowed for a student")
     raw_login = (fields.get("login") or "").strip()
-    login = normalize_login(raw_login or (str(number) if role == "student" and number else ""))
-    if User.query.filter_by(login=login).first():
+    login = normalize_login(raw_login or user_class.default_login(number))
+    if db.session.query(User).filter(User.login == login).first():
         raise ValueError("login already exists")
-    if number is not None and User.query.filter_by(student_number=number).first():
+    if number is not None and db.session.query(User).filter(User.student_number == number).first():
         raise ValueError("student number already exists")
     flag = str(fields.get("is_superuser") or "").strip().lower()
     if flag not in ("", "true", "false", "1", "0", "yes", "no"):
         raise ValueError("is_superuser must be true/false, 1/0 or yes/no")
-    user = USER_CLASSES[role](login=login, name=name, student_number=number,
-                              is_superuser=flag in ("true", "1", "yes"))
+    user = user_class(login=login, name=name, student_number=number,
+                      is_superuser=flag in ("true", "1", "yes"))
     user.set_password(password)
     return user
 
@@ -70,7 +70,7 @@ def safe_next(target):
 
 @app.before_request
 def require_superuser():
-    g.current_user = db.session.get(User, session["user_id"]) if session.get("user_id") else None
+    g.current_user = db.session.query(User).filter(User.id == session["user_id"]).first() if session.get("user_id") else None
     if request.path.startswith("/api/") or request.endpoint in ("login", "logout"):
         return None
     if g.current_user is None or not g.current_user.is_superuser:
@@ -88,7 +88,7 @@ def login():
     target = safe_next(request.values.get("next"))
     if request.method == "POST":
         typed = request.form.get("login", "").strip()
-        user = User.query.filter_by(login=typed.lower()).first()
+        user = db.session.query(User).filter(User.login == typed.lower()).first()
         if user is None or not user.check_password(request.form.get("password", "")):
             g.log_details = "login failed: " + typed
             flash("Invalid login or password.", "error")
@@ -118,9 +118,7 @@ def index():
 @app.route("/users")
 def list_users():
     role = request.args.get("role")
-    query = User.query.order_by(User.name)
-    if role in ROLES:
-        query = query.filter_by(role=role)
+    query = db.session.query(USER_CLASSES[role] if role in ROLES else User).order_by(User.name)
     return render_template("users.html", users=query.all(), roles=ROLES, selected=role)
 
 
@@ -170,7 +168,7 @@ def api_login():
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not all(isinstance(data.get(key), str) and data[key] for key in ("login", "password")):
         return jsonify(error="login and password are required"), 400
-    user = User.query.filter_by(login=data["login"].strip().lower()).first()
+    user = db.session.query(User).filter(User.login == data["login"].strip().lower()).first()
     if user is None or not user.check_password(data["password"]):
         return jsonify(error="invalid credentials"), 401
     return jsonify(user.to_dict())
@@ -178,17 +176,18 @@ def api_login():
 
 @app.route("/api/users")
 def api_users():
-    query = User.query.order_by(User.name)
     try:
+        user_class = User
         if "role" in request.args:
             role = request.args["role"].strip().lower()
             if role not in ROLES:
                 raise ValueError("invalid role")
-            query = query.filter_by(role=role)
+            user_class = USER_CLASSES[role]
+        query = db.session.query(user_class).order_by(User.name)
         if "login" in request.args:
-            query = query.filter_by(login=request.args["login"].strip().lower())
+            query = query.filter(User.login == request.args["login"].strip().lower())
         if "student_number" in request.args:
-            query = query.filter_by(student_number=parse_positive_int(request.args["student_number"], "student_number"))
+            query = query.filter(User.student_number == parse_positive_int(request.args["student_number"], "student_number"))
         for field, column, parser in (("ids", User.id, parse_uuid),
                                        ("student_numbers", User.student_number, parse_positive_int)):
             if field in request.args:
@@ -199,28 +198,6 @@ def api_users():
     except ValueError as error:
         return jsonify(error=str(error)), 400
     return jsonify([user.to_dict() for user in query.all()])
-
-
-@app.route("/api/users/<uuid:user_id>")
-def api_user(user_id):
-    user = db.session.get(User, user_id)
-    return (jsonify(user.to_dict()) if user else (jsonify(error="not found"), 404))
-
-
-@app.route("/api/users/by-student-number/<int:number>")
-def api_user_by_student_number(number):
-    try:
-        parse_positive_int(str(number), "student_number")
-    except ValueError as error:
-        return jsonify(error=str(error)), 400
-    user = User.query.filter_by(student_number=number).first()
-    return (jsonify(user.to_dict()) if user else (jsonify(error="not found"), 404))
-
-
-@app.route("/api/users/by-login/<login>")
-def api_user_by_login(login):
-    user = User.query.filter_by(login=login.strip().lower()).first()
-    return (jsonify(user.to_dict()) if user else (jsonify(error="not found"), 404))
 
 
 @app.errorhandler(404)

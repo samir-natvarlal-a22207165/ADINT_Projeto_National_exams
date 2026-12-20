@@ -225,6 +225,9 @@ def validate_professor():
     return data, files
 
 
+VALIDATOR_FUNCTIONS = {"enrollment": validate_enrollment, "professor": validate_professor}
+
+
 @app.route("/api/professors")
 def professors():
     """Professors for the assignment form (Correction can not ask the User service itself)."""
@@ -269,7 +272,7 @@ def forward(service, path):
     for rule_service, pattern, method, validator in VALIDATORS:
         if rule_service == service and request.method == method and re.fullmatch(pattern, service_path):
             try:
-                data, files = globals()[validator]()
+                data, files = VALIDATOR_FUNCTIONS[validator]()
             except ValueError as error:
                 return error_page(400, "Invalid request", str(error))
             rebuilt = True

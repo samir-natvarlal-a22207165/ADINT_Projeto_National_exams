@@ -32,25 +32,24 @@
   {% endfor %}
   </tbody>
 </table>
+<script src="/static/jquery-3.7.1.min.js"></script>
 <script>
-fetch("/api/professors", {credentials: "same-origin", headers: {"Accept": "application/json"}})
-  .then(function (response) { return response.ok ? response.json() : []; })
-  .then(function (professors) {
-    var input = document.getElementById("professor_login");
-    if (!input || !Array.isArray(professors) || professors.length === 0) { return; }
-    var select = document.createElement("select");
-    select.name = "professor_login";
-    select.id = "professor_login";
-    select.required = true;
-    professors.forEach(function (professor) {
-      var option = document.createElement("option");
-      option.value = professor.login;
-      option.textContent = professor.name + " (" + professor.login + ")";
-      option.selected = professor.login === input.value;
-      select.appendChild(option);
-    });
-    input.replaceWith(select);
-  })
-  .catch(function () {});
+$(document).ready(function () {
+  $.ajax({
+    url: "/api/professors",
+    type: "GET",
+    dataType: "json",
+    success: function (professors) {
+      var input = $("#professor_login");
+      if (!Array.isArray(professors) || professors.length === 0) { return; }
+      var select = $("<select>").attr({name: "professor_login", id: "professor_login", required: true});
+      $.each(professors, function (i, professor) {
+        $("<option>").val(professor.login).text(professor.name + " (" + professor.login + ")")
+          .prop("selected", professor.login === input.val()).appendTo(select);
+      });
+      input.replaceWith(select);
+    }
+  });
+});
 </script>
 {% endblock %}

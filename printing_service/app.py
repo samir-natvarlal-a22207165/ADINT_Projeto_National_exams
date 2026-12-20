@@ -41,7 +41,7 @@ def exam_sheets(exam_id):
         exam_id = parse_uuid(exam_id, "exam_id")
     except ValueError as error:
         raise Fault(6, str(error))
-    job = db.session.get(PrintJob, exam_id)
+    job = db.session.query(PrintJob).filter(PrintJob.exam_id == exam_id).first()
     if job is None:
         raise Fault(7, "exam %s was not printed" % exam_id)
     return [sheet.id for sheet in job.sheets]
@@ -57,7 +57,7 @@ def create_print_job(exam_id, course, date, n_students, ordered_by):
         raise Fault(6, str(error))
     if n_students <= 0:
         raise Fault(1, "n_students must be positive")
-    if db.session.get(PrintJob, exam_id) is not None:
+    if db.session.query(PrintJob).filter(PrintJob.exam_id == exam_id).first() is not None:
         raise Fault(2, "exam %s was already printed" % exam_id)
     try:
         exam_date = datetime.strptime(date, "%Y-%m-%d").date()
@@ -93,17 +93,17 @@ def index():
 
 @app.route("/exams")
 def list_exams():
-    return render_template("exams.html", jobs=PrintJob.query.order_by(PrintJob.date, PrintJob.exam_id).all())
+    return render_template("exams.html", jobs=db.session.query(PrintJob).order_by(PrintJob.date, PrintJob.exam_id).all())
 
 
 @app.route("/exams/<uuid:exam_id>/sheets")
 def list_sheets(exam_id):
-    return render_template("sheets.html", job=PrintJob.query.filter_by(exam_id=exam_id).first_or_404())
+    return render_template("sheets.html", job=db.session.query(PrintJob).filter(PrintJob.exam_id == exam_id).first_or_404())
 
 
 @app.route("/exams/<uuid:exam_id>/sheets.pdf")
 def download_sheets(exam_id):
-    job = PrintJob.query.filter_by(exam_id=exam_id).first_or_404()
+    job = db.session.query(PrintJob).filter(PrintJob.exam_id == exam_id).first_or_404()
     return send_file(io.BytesIO(job.pdf_file), mimetype="application/pdf", download_name=job.filename)
 
 

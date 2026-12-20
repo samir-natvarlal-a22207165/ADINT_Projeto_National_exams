@@ -28,14 +28,6 @@ class InvalidPdfError(ScanError):
     """not a readable, unencrypted, nonempty pdf."""
 
 
-class ScanResult(list):
-    """The usable sheets as (position, sheet value, question pngs), plus the problems found."""
-
-    def __init__(self, sheets=(), problems=()):
-        super().__init__(sheets)
-        self.problems = list(problems)
-
-
 def corner_clips(rect):
     """Areas of a page where the QR code is searched, clockwise from the top left."""
     width, height = rect.width * 0.25, rect.height * 0.18
@@ -204,8 +196,8 @@ def split_scan(data):
 
     The QR code of every page is "<sheet id>:<page>" (page 1 = instructions),
     so the pages are placed by it, wherever they are in the PDF. The usable
-    sheets come back as (position, sheet value, [4 question pngs]) and
-    everything else is listed in the problems of the result.
+    sheets come back as (position, sheet value, [4 question pngs]) in a
+    list, followed by a list of strings describing everything else.
     """
     try:
         document = pymupdf.open(stream=data, filetype="pdf")
@@ -235,7 +227,7 @@ def split_scan(data):
             question_pages = [pages[group["pages"][number][0] - 1] for number in range(2, SHEET_PAGES + 1)]
             cover_qr_codes(question_pages)
             result.append((position, group["value"], [page_png(q) for q in question_pages]))
-        return ScanResult(result, problems)
+        return result, problems
     except ScanError:
         raise
     except Exception as e:

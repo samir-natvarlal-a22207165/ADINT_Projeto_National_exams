@@ -50,7 +50,7 @@ class ExamCorrectionPdf(ExamMixin, db.Model):
     complete = db.Column(db.Boolean, nullable=False, default=True)
     incomplete_reason = db.Column(db.Text, nullable=True)
     pdf_file = db.deferred(db.Column(db.LargeBinary, nullable=False))
-    corrections = db.relationship("QuestionCorrection", backref="pdf", cascade="all, delete-orphan", lazy=True)
+    corrections = db.relationship("QuestionCorrection", back_populates="pdf", cascade="all, delete-orphan", lazy=True)
 
 
 class QuestionCorrection(ExamMixin, db.Model):
@@ -64,6 +64,7 @@ class QuestionCorrection(ExamMixin, db.Model):
     page_png = db.deferred(db.Column(db.LargeBinary, nullable=False))
     evaluated = db.Column(db.Boolean, nullable=False, default=False)
     grade = db.Column(db.Float, nullable=True)
+    pdf = db.relationship("ExamCorrectionPdf", back_populates="corrections")
 
 
 class PendingGrade(db.Model):

@@ -4,7 +4,7 @@ import sys
 from datetime import datetime, timezone
 
 import requests
-from flask import Flask, g, jsonify, render_template, request
+from flask import Flask, g, jsonify, request
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
@@ -55,7 +55,7 @@ def error(message, status):
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    return app.send_static_file("index.html")
 
 
 @app.route("/api/exams")
@@ -70,7 +70,8 @@ def api_exams():
 
 @app.route("/api/exams/<uuid:exam_id>/attendances")
 def api_attendances(exam_id):
-    rows = Attendance.query.filter_by(exam_id=exam_id).order_by(Attendance.registered_at.desc(), Attendance.id)
+    rows = db.session.query(Attendance).filter(Attendance.exam_id == exam_id).order_by(
+        Attendance.registered_at.desc(), Attendance.id)
     return jsonify([row.to_dict() for row in rows])
 
 
@@ -86,9 +87,11 @@ def parse_number(value):
 
 def duplicate(exam_id, number, sheet_id):
     """409 response if the student or the sheet is already registered, else None."""
-    if Attendance.query.filter_by(exam_id=exam_id, student_number=number).first() is not None:
+    registered = db.session.query(Attendance).filter(Attendance.exam_id == exam_id,
+                                                     Attendance.student_number == number).first()
+    if registered is not None:
         return error("Student %d is already registered in this exam" % number, 409)
-    used = Attendance.query.filter_by(sheet_id=sheet_id).first()
+    used = db.session.query(Attendance).filter(Attendance.sheet_id == sheet_id).first()
     if used is not None:
         return error("This sheet is already assigned to student %d" % used.student_number, 409)
     return None
@@ -144,7 +147,7 @@ def register(exam_id):
 
 @app.route("/api/attendances/<uuid:attendance_id>", methods=["DELETE"])
 def delete_attendance(attendance_id):
-    attendance = db.session.get(Attendance, attendance_id)
+    attendance = db.session.query(Attendance).filter(Attendance.id == attendance_id).first()
     if attendance is None:
         return error("not found", 404)
     # meant for fixing mistakes during the exam: only by who registered it, and only on that day
@@ -165,7 +168,8 @@ def exam_stats():
 
 @app.route("/api/students/<int:student_number>/sheets")
 def student_sheets(student_number):
-    rows = Attendance.query.filter_by(student_number=student_number).order_by(Attendance.registered_at)
+    rows = db.session.query(Attendance).filter(Attendance.student_number == student_number).order_by(
+        Attendance.registered_at)
     return jsonify(sheets=[{"exam_id": row.exam_id, "sheet_id": row.sheet_id} for row in rows])
 
 

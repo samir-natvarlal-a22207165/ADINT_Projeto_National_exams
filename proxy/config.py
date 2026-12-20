@@ -24,6 +24,7 @@ GET = ("GET",)
 PRESENCE = [
     ("presence", r"/", GET),
     ("presence", r"/static/presence\.js", GET),
+    ("presence", r"/static/jquery-3\.7\.1\.min\.js", GET),
     ("presence", r"/static/html5-qrcode\.min\.js", GET),
     ("presence", r"/api/exams", GET),
     ("presence", rf"/api/exams/{UUID}/attendances", ("GET", "POST")),
@@ -45,6 +46,7 @@ ACCESS = {
         ("printing", rf"/exams/{UUID}/sheets\.pdf", GET),
         ("correction", r"/", GET),
         ("correction", r"/assignments", ANY),
+        ("correction", r"/static/jquery-3\.7\.1\.min\.js", GET),
         ("correction", r"/upload", ANY),
         ("correction", rf"/uploads/{UUID}/confirm", ANY),
         ("correction", rf"/uploads/{UUID}/cancel", ("POST",)),
@@ -64,9 +66,10 @@ ACCESS = {
                 ("grades", rf"/exams/{UUID}/scan\.pdf", GET)],
     "exam invigilator": PRESENCE,
 }
+# forms the proxy checks (and rebuilds) before forwarding; the functions are in app.py under the same key
 VALIDATORS = [
-    ("admin", rf"/exams/{UUID}/enroll", "POST", "validate_enrollment"),
-    ("correction", r"/assignments", "POST", "validate_professor"),
+    ("admin", rf"/exams/{UUID}/enroll", "POST", "enrollment"),
+    ("correction", r"/assignments", "POST", "professor"),
 ]
 # scan processing grows with the number of sheets, so these routes get a longer timeout (GET confirm also splits the PDF)
 SLOW = [

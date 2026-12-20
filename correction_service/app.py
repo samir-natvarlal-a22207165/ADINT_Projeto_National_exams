@@ -103,7 +103,8 @@ def assignments():
         except ValueError as error:
             flash(str(error), "error")
         else:
-            assignment = ProfessorAssignment.query.filter_by(exam_id=exam_id, question_number=question).first()
+            assignment = db.session.query(ProfessorAssignment).filter(
+                ProfessorAssignment.exam_id == exam_id, ProfessorAssignment.question_number == question).first()
             reassigned = assignment is not None
             if assignment is None:
                 assignment = ProfessorAssignment(exam_id=exam_id, course=course, exam_date=exam_date,
@@ -115,8 +116,8 @@ def assignments():
             flash("Question %d of exam %s %s to %s." % (question, assignment.exam_label,
                   "reassigned" if reassigned else "assigned", assignment.professor_label), "ok")
             return redirect(url_for("assignments"))
-    rows = ProfessorAssignment.query.order_by(ProfessorAssignment.exam_date, ProfessorAssignment.exam_id,
-                                              ProfessorAssignment.question_number).all()
+    rows = db.session.query(ProfessorAssignment).order_by(
+        ProfessorAssignment.exam_date, ProfessorAssignment.exam_id, ProfessorAssignment.question_number).all()
     return render_template("assignments.html", assignments=rows, questions=range(1, QUESTIONS + 1), exams=exams)
 
 
@@ -126,9 +127,9 @@ def read_upload(data, exam_id):
     The problems list the pages and sheets of the PDF that could not be used;
     the sheets that could are still returned.
     """
-    result = split_scan(data)
-    if not result:
-        return [], [], result.problems
+    found, problems = split_scan(data)
+    if not found:
+        return [], [], problems
     printed = admin_get("/api/exams/%s/sheets" % exam_id)
     try:
         if not isinstance(printed, list):
@@ -137,7 +138,7 @@ def read_upload(data, exam_id):
     except ValueError:
         raise ValueError("The admin service is not available")
     warnings, sheets, seen = [], [], {}
-    for position, value, pngs in result:
+    for position, value, pngs in found:
         try:
             sheet_id = parse_uuid(value, "sheet identifier")
         except ValueError:
@@ -153,7 +154,7 @@ def read_upload(data, exam_id):
         else:
             seen[sheet_id] = position
             sheets.append((sheet_id, pngs))
-    return sheets, warnings, result.problems
+    return sheets, warnings, problems
 
 
 def find_conflicts(sheets):
@@ -163,7 +164,7 @@ def find_conflicts(sheets):
     """
     sheet_ids = [sheet_id for sheet_id, _ in sheets]
     previous = {}
-    for c in QuestionCorrection.query.filter(QuestionCorrection.sheet_id.in_(sheet_ids)).order_by(
+    for c in db.session.query(QuestionCorrection).filter(QuestionCorrection.sheet_id.in_(sheet_ids)).order_by(
         QuestionCorrection.sheet_id, QuestionCorrection.question_number
     ):
         entry = previous.setdefault(c.sheet_id, [c.pdf, 0])
@@ -174,7 +175,7 @@ def find_conflicts(sheets):
 def save_sheets(pdf, sheets):
     """Create the question pages of an upload, replacing the ones of the same sheets."""
     sheet_ids = [sheet_id for sheet_id, _ in sheets]
-    QuestionCorrection.query.filter(QuestionCorrection.sheet_id.in_(sheet_ids)).delete(
+    db.session.query(QuestionCorrection).filter(QuestionCorrection.sheet_id.in_(sheet_ids)).delete(
         synchronize_session=False
     )
     for sheet_id, pngs in sheets:
@@ -260,15 +261,16 @@ def upload_scan():
                     )
                     return redirect(url_for("upload_scan"))
     uploads = []
-    for pdf in ExamCorrectionPdf.query.order_by(ExamCorrectionPdf.uploaded_at.desc(), ExamCorrectionPdf.id.desc()).all():
-        pages = QuestionCorrection.query.filter(QuestionCorrection.pdf_id == pdf.id).count()
+    for pdf in db.session.query(ExamCorrectionPdf).order_by(
+            ExamCorrectionPdf.uploaded_at.desc(), ExamCorrectionPdf.id.desc()).all():
+        pages = db.session.query(QuestionCorrection).filter(QuestionCorrection.pdf_id == pdf.id).count()
         uploads.append((pdf, pages // QUESTIONS))
     return render_template("upload.html", uploads=uploads, exams=exams)
 
 
 @app.route("/uploads/<uuid:pdf_id>/confirm", methods=["GET", "POST"])
 def confirm_upload(pdf_id):
-    pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
+    pdf = db.session.query(ExamCorrectionPdf).filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     if pdf.confirmed:
         flash("That upload was already confirmed.", "error")
         return redirect(url_for("upload_scan"))
@@ -295,7 +297,7 @@ def confirm_upload(pdf_id):
 
 @app.route("/uploads/<uuid:pdf_id>/cancel", methods=["POST"])
 def cancel_upload(pdf_id):
-    pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
+    pdf = db.session.query(ExamCorrectionPdf).filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     if not pdf.confirmed:
         db.session.delete(pdf)
         db.session.commit()
@@ -305,12 +307,12 @@ def cancel_upload(pdf_id):
 
 @app.route("/uploads/<uuid:pdf_id>/original.pdf")
 def upload_original(pdf_id):
-    pdf = ExamCorrectionPdf.query.filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
+    pdf = db.session.query(ExamCorrectionPdf).filter(ExamCorrectionPdf.id == pdf_id).first_or_404()
     return send_file(io.BytesIO(pdf.pdf_file), mimetype="application/pdf", download_name=pdf.filename)
 
 
 def owned_corrections():
-    return QuestionCorrection.query.join(ProfessorAssignment, and_(
+    return db.session.query(QuestionCorrection).join(ProfessorAssignment, and_(
         ProfessorAssignment.exam_id == QuestionCorrection.exam_id,
         ProfessorAssignment.question_number == QuestionCorrection.question_number
     )).filter(ProfessorAssignment.professor_id == g.user_id,
@@ -319,21 +321,22 @@ def owned_corrections():
 
 
 def owns_answer(answer):
-    return g.user_role == "professor" and g.user_id is not None and ProfessorAssignment.query.filter_by(
-        exam_id=answer.exam_id, question_number=answer.question_number, professor_id=g.user_id).first() is not None
+    return g.user_role == "professor" and g.user_id is not None and db.session.query(ProfessorAssignment).filter(
+        ProfessorAssignment.exam_id == answer.exam_id, ProfessorAssignment.question_number == answer.question_number,
+        ProfessorAssignment.professor_id == g.user_id).first() is not None
 
 
 @app.route("/corrections")
 def list_assigned():
     send_pending()  # retry what failed before
-    owners = ProfessorAssignment.query.filter_by(professor_id=g.user_id).all()
+    owners = db.session.query(ProfessorAssignment).filter(ProfessorAssignment.professor_id == g.user_id).all()
     rows = [(answer, assigned_professor(answer, owners)) for answer in owned_corrections().all()]
     return render_template("corrections.html", rows=rows)
 
 
 @app.route("/corrections/<uuid:correction_id>", methods=["GET", "POST"])
 def correct(correction_id):
-    c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
+    c = db.session.query(QuestionCorrection).filter(QuestionCorrection.id == correction_id).first_or_404()
     if not owns_answer(c):
         return render_template("forbidden.html"), 403
     if request.method == "POST":
@@ -352,13 +355,13 @@ def correct(correction_id):
             send_pending()
             flash("Grade %g saved for answer %s (question %d)." % (grade, c.id, c.question_number), "ok")
             return redirect(url_for("list_assigned"))
-    owner = assigned_professor(c, ProfessorAssignment.query.all())
+    owner = assigned_professor(c, db.session.query(ProfessorAssignment).all())
     return render_template("correct.html", c=c, owner=owner)
 
 
 @app.route("/corrections/<uuid:correction_id>/image.png")
 def correction_image(correction_id):
-    c = QuestionCorrection.query.filter(QuestionCorrection.id == correction_id).first_or_404()
+    c = db.session.query(QuestionCorrection).filter(QuestionCorrection.id == correction_id).first_or_404()
     if not owns_answer(c):
         return render_template("forbidden.html"), 403
     return send_file(io.BytesIO(c.page_png), mimetype="image/png")
@@ -366,18 +369,24 @@ def correction_image(correction_id):
 
 @app.route("/corrected")
 def list_corrected():
-    owners = ProfessorAssignment.query.filter_by(professor_id=g.user_id).all()
+    owners = db.session.query(ProfessorAssignment).filter(ProfessorAssignment.professor_id == g.user_id).all()
     rows = [(answer, assigned_professor(answer, owners)) for answer in
             owned_corrections().filter(QuestionCorrection.evaluated.is_(True)).all()]
     return render_template("corrected.html", rows=rows)
 
 
-@app.route("/api/sheets/<uuid:sheet_id>/exam.pdf")
-def sheet_pdf(sheet_id):
-    """The scanned answers of one sheet, each page with its grade."""
-    answers = QuestionCorrection.query.filter_by(sheet_id=sheet_id).order_by(QuestionCorrection.question_number).all()
+@app.route("/api/sheets/<uuid:sheet_id>")
+def sheet(sheet_id):
+    """One sheet: its grades as JSON, or the scanned answers, each page with its grade, as a PDF (Accept)."""
+    answers = db.session.query(QuestionCorrection).filter(QuestionCorrection.sheet_id == sheet_id).order_by(
+        QuestionCorrection.question_number).all()
     if not answers:
         return jsonify(error="not found"), 404
+    if request.accept_mimetypes.best_match(["application/json", "application/pdf"]) != "application/pdf":
+        grades = {str(n): None for n in range(1, QUESTIONS + 1)}
+        for answer in answers:
+            grades[str(answer.question_number)] = answer.grade if answer.evaluated else None
+        return jsonify(sheet_id=sheet_id, exam_id=answers[0].exam_id, grades=grades)
     with pymupdf.open() as document:
         for answer in answers:
             with pymupdf.open(stream=answer.page_png, filetype="png") as image:
@@ -395,7 +404,7 @@ def sheet_pdf(sheet_id):
 def exam_stats():
     exams = {}
     pdfs_with_pages = {pdf_id for (pdf_id,) in db.session.query(QuestionCorrection.pdf_id).distinct()}
-    for pdf in ExamCorrectionPdf.query.filter_by(confirmed=True).all():
+    for pdf in db.session.query(ExamCorrectionPdf).filter(ExamCorrectionPdf.confirmed.is_(True)).all():
         entry = exams.setdefault(pdf.exam_id, {"exam_id": pdf.exam_id, "pdfs_complete": 0,
                                               "pdfs_incomplete": 0, "sheets_received": 0, "sheets_corrected": 0})
         if not pdf.complete:
@@ -403,7 +412,8 @@ def exam_stats():
         elif pdf.id in pdfs_with_pages:  # a complete pdf whose sheets were all replaced by later uploads does not count
             entry["pdfs_complete"] += 1
     sheets = {}
-    for answer in QuestionCorrection.query.join(ExamCorrectionPdf).filter(ExamCorrectionPdf.confirmed.is_(True)).all():
+    for answer in db.session.query(QuestionCorrection).join(ExamCorrectionPdf).filter(
+            ExamCorrectionPdf.confirmed.is_(True)).all():
         sheets.setdefault((answer.exam_id, answer.sheet_id), {})[answer.question_number] = answer.evaluated
     for (exam_id, sheet_id), questions in sheets.items():
         exams[exam_id]["sheets_received"] += 1

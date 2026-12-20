@@ -26,10 +26,10 @@ with app.app_context():
     db.create_all()
 
 
-def fetch(url, component):
+def fetch(url, component, **kwargs):
     """GET another service. Raises ValueError if it does not answer with 200."""
     try:
-        response = logged_request("GET", url, component)
+        response = logged_request("GET", url, component, **kwargs)
     except requests.RequestException:
         raise ValueError("The %s service is not available" % component)
     if response.status_code != 200:
@@ -46,7 +46,7 @@ def student_exams():
 
 
 def grade_of(exam_id, sheet_id):
-    return ExamGrade.query.filter_by(exam_id=exam_id, sheet_id=sheet_id).first()
+    return db.session.query(ExamGrade).filter(ExamGrade.exam_id == exam_id, ExamGrade.sheet_id == sheet_id).first()
 
 
 @app.route("/")
@@ -81,7 +81,8 @@ def my_scan(exam_id):
         record = grade_of(exam_id, sheet_id) if sheet_id else None
         if record is None or record.total is None:
             abort(404)
-        pdf = fetch(CORRECTION_URL + "/api/sheets/%s/exam.pdf" % record.sheet_id, "correction")
+        pdf = fetch(CORRECTION_URL + "/api/sheets/%s" % record.sheet_id, "correction",
+                    headers={"Accept": "application/pdf"})
     except (ValueError, KeyError, TypeError):
         return "The exam can not be read at the moment, try again later.", 502
     return Response(pdf.content, mimetype="application/pdf",
@@ -100,7 +101,7 @@ def put_grades(exam_id, sheet_id):
         if value is not None and not (type(value) in (int, float) and math.isfinite(value)
                                       and 0 <= value <= MAX_GRADE_PER_QUESTION):
             return jsonify(error="each grade must be null or from 0 to %d" % MAX_GRADE_PER_QUESTION), 400
-    record = ExamGrade.query.filter_by(sheet_id=sheet_id).first()
+    record = db.session.query(ExamGrade).filter(ExamGrade.sheet_id == sheet_id).first()
     if record is None:
         record = ExamGrade(exam_id=exam_id, sheet_id=sheet_id)
         db.session.add(record)
@@ -109,11 +110,6 @@ def put_grades(exam_id, sheet_id):
     record.q1, record.q2, record.q3, record.q4 = (grades[n] for n in expected)
     db.session.commit()
     return jsonify(record.to_dict())
-
-
-@app.route("/api/exams/<uuid:exam_id>/grades")
-def api_exam_grades(exam_id):
-    return jsonify([r.to_dict() for r in ExamGrade.query.filter_by(exam_id=exam_id).order_by(ExamGrade.sheet_id)])
 
 
 if __name__ == "__main__":

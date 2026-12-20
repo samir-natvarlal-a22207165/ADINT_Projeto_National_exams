@@ -106,7 +106,7 @@ def index():
 
 @app.route("/logs")
 def logs():
-    query = LogRecord.query
+    query = db.session.query(LogRecord)
     try:
         page = parse_positive_int(request.args.get("page", "1"), "page")
         for field in ("trace_id", "user_id", "client", "server", "method", "status"):
@@ -142,7 +142,7 @@ def traces():
     pagination = grouped.order_by(func.min(LogRecord.timestamp).desc(), LogRecord.trace_id).paginate(page=page, per_page=50, error_out=False)
     summaries = []
     for trace_id, started in pagination.items:
-        rows = LogRecord.query.filter_by(trace_id=trace_id).order_by(LogRecord.timestamp, LogRecord.id).all()
+        rows = db.session.query(LogRecord).filter(LogRecord.trace_id == trace_id).order_by(LogRecord.timestamp, LogRecord.id).all()
         summaries.append(trace_summary(trace_id, rows))
     return render_template("traces.html", traces=summaries, pagination=pagination)
 

@@ -14,7 +14,7 @@ class Exam(db.Model):
     printing_ordered = db.Column(db.Boolean, nullable=False, default=False)
 
     enrollments = db.relationship(
-        "Enrollment", backref="exam", cascade="all, delete-orphan", lazy=True
+        "Enrollment", back_populates="exam", cascade="all, delete-orphan", lazy=True
     )
 
     def __init__(self, **kwargs):
@@ -37,3 +37,5 @@ class Enrollment(db.Model):
     exam_id = db.Column(db.String(36), db.ForeignKey("exams.id"), primary_key=True)
     student_id = db.Column(db.String(36), primary_key=True)
     student_number = db.Column(db.Integer, nullable=False)
+
+    exam = db.relationship("Exam", back_populates="enrollments")

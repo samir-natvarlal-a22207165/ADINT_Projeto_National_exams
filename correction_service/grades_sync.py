@@ -22,9 +22,9 @@ def mark_pending(sheet_ids):
 
 def send_pending():
     """Try to send every pending sheet. Returns how many are still pending."""
-    pending = PendingGrade.query.all()
+    pending = db.session.query(PendingGrade).all()
     for position, item in enumerate(pending):
-        answers = QuestionCorrection.query.filter_by(sheet_id=item.sheet_id).all()
+        answers = db.session.query(QuestionCorrection).filter(QuestionCorrection.sheet_id == item.sheet_id).all()
         if not answers:
             db.session.delete(item)
             continue
@@ -42,4 +42,4 @@ def send_pending():
         if response.status_code == 200 or 400 <= response.status_code < 500:
             db.session.delete(item)
     db.session.commit()
-    return PendingGrade.query.count()
+    return db.session.query(PendingGrade).count()

@@ -37,7 +37,7 @@ def index():
 
 @app.route("/exams")
 def list_exams():
-    exams = Exam.query.order_by(Exam.date, Exam.id).all()
+    exams = db.session.query(Exam).order_by(Exam.date, Exam.id).all()
     return render_template("exams.html", exams=exams)
 
 
@@ -68,7 +68,7 @@ def schedule_exam():
 
 @app.route("/exams/<uuid:exam_id>/enroll", methods=["GET", "POST"])
 def enroll_students(exam_id):
-    exam = Exam.query.filter(Exam.id == exam_id).first_or_404()
+    exam = db.session.query(Exam).filter(Exam.id == exam_id).first_or_404()
     result = {}
     if request.method == "POST":
         if exam.printing_ordered:
@@ -110,7 +110,7 @@ ORDERED_BY_UNKNOWN = ""
 
 @app.route("/exams/<uuid:exam_id>/print", methods=["POST"])
 def order_printing(exam_id):
-    exam = Exam.query.filter(Exam.id == exam_id).first_or_404()
+    exam = db.session.query(Exam).filter(Exam.id == exam_id).first_or_404()
     n_students = len(exam.enrollments)
 
     if exam.printing_ordered:
@@ -182,7 +182,7 @@ def enrollments():
 
 @app.route("/exams/<uuid:exam_id>/students/<uuid:student_id>/unenroll", methods=["POST"])
 def unenroll(exam_id, student_id):
-    enrollment = Enrollment.query.filter(
+    enrollment = db.session.query(Enrollment).filter(
         Enrollment.exam_id == exam_id, Enrollment.student_id == student_id
     ).first_or_404()
     if enrollment.exam.printing_ordered:
@@ -196,12 +196,12 @@ def unenroll(exam_id, student_id):
 
 @app.route("/api/exams")
 def api_exams():
-    return jsonify([e.to_dict() for e in Exam.query.order_by(Exam.id).all()])
+    return jsonify([e.to_dict() for e in db.session.query(Exam).order_by(Exam.id).all()])
 
 
 @app.route("/api/exams/<uuid:exam_id>")
 def api_exam(exam_id):
-    exam = Exam.query.filter(Exam.id == exam_id).first()
+    exam = db.session.query(Exam).filter(Exam.id == exam_id).first()
     if exam is None:
         return jsonify({"error": "not found"}), 404
     return jsonify(exam.to_dict())
@@ -209,7 +209,7 @@ def api_exam(exam_id):
 
 @app.route("/api/students/<uuid:student_id>/exams")
 def api_student_exams(student_id):
-    enrollments = Enrollment.query.filter_by(student_id=student_id).all()
+    enrollments = db.session.query(Enrollment).filter(Enrollment.student_id == student_id).all()
     exams = [exam.to_dict() for exam in sorted((e.exam for e in enrollments), key=lambda exam: (exam.date, exam.id))]
     number = enrollments[0].student_number if enrollments else None
     sheets = {}
@@ -226,19 +226,13 @@ def api_student_exams(student_id):
     return jsonify(student_number=number, exams=exams)
 
 
-@app.route("/api/exams/<uuid:exam_id>/students")
-def api_exam_students(exam_id):
-    exam = Exam.query.filter(Exam.id == exam_id).first()
-    if exam is None:
-        return jsonify({"error": "not found"}), 404
-    return jsonify(sorted(e.student_id for e in exam.enrollments))
-
-
 @app.route("/api/exams/<uuid:exam_id>/students/<int:student_number>")
 def api_exam_student(exam_id, student_number):
-    if db.session.get(Exam, exam_id) is None:
+    if db.session.query(Exam).filter(Exam.id == exam_id).first() is None:
         return jsonify(error="exam not found"), 404
-    enrollment = Enrollment.query.filter_by(exam_id=exam_id, student_number=student_number).first()
+    enrollment = db.session.query(Enrollment).filter(
+        Enrollment.exam_id == exam_id, Enrollment.student_number == student_number
+    ).first()
     if enrollment is None:
         return jsonify(error="student not enrolled"), 404
     return jsonify(student_id=enrollment.student_id, student_number=enrollment.student_number)
@@ -246,7 +240,7 @@ def api_exam_student(exam_id, student_number):
 
 @app.route("/api/exams/<uuid:exam_id>/sheets")
 def api_exam_sheets(exam_id):
-    if db.session.get(Exam, exam_id) is None:
+    if db.session.query(Exam).filter(Exam.id == exam_id).first() is None:
         return jsonify(error="not found"), 404
     try:
         url = PRINTING_URL + "/api"
@@ -292,7 +286,7 @@ def dashboard():
     presence = read_statistics(PRESENCE_URL, "presence", ("attended",))
     unavailable = [name for name, result in (("correction", correction), ("presence", presence)) if result is None]
     rows = []
-    for exam in Exam.query.order_by(Exam.date, Exam.id).all():
+    for exam in db.session.query(Exam).order_by(Exam.date, Exam.id).all():
         row = {"exam": exam, "attended": "n/a", "pdfs_complete": "n/a", "pdfs_incomplete": "n/a", "corrected": "n/a"}
         if presence is not None:
             row["attended"] = presence.get(exam.id, {}).get("attended", 0)
