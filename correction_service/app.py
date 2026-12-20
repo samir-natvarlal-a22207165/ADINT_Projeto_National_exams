@@ -2,6 +2,7 @@
 import io
 import math
 import os
+import sys
 from datetime import datetime
 
 import pymupdf
@@ -419,4 +420,7 @@ def not_found(error):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5004, debug=True)
+    if app.config["INTERNAL_KEY"] == "dev-internal-key":
+        print("Warning: INTERNAL_KEY is not set, using the development key dev-internal-key; "
+              "set the same INTERNAL_KEY for every service.", file=sys.stderr)
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=5004, debug=os.environ.get("FLASK_DEBUG") == "1")

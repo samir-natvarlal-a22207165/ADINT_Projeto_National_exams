@@ -2,6 +2,7 @@
 import csv
 import io
 import os
+import sys
 import re
 from urllib.parse import quote, urlsplit
 
@@ -320,4 +321,7 @@ def bad_method(_):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=8000, debug=True)
+    if INTERNAL_KEY == "dev-internal-key":
+        print("Warning: INTERNAL_KEY is not set, using the development key dev-internal-key; "
+              "set the same INTERNAL_KEY for every service.", file=sys.stderr)
+    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=8000, debug=os.environ.get("FLASK_DEBUG") == "1")

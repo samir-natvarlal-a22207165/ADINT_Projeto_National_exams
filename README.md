@@ -70,3 +70,9 @@ python correction_service/app.py                # 5004
 python proxy/app.py                             # 8000  -> http://127.0.0.1:8000
 ```
 Superusers keep using the User service directly (http://127.0.0.1:5001).
+
+Environment (all services):
+- `HOST` (default 127.0.0.1): `HOST=0.0.0.0` to reach the proxy from a phone or to run services on other machines; then point the `*_URL` variables at them.
+- `FLASK_DEBUG=1`: Werkzeug debugger and auto-reload (off by default).
+- `INTERNAL_KEY`: must be the same on every service (default `dev-internal-key`, each service warns at startup).
+- The phone camera in the Presence page needs HTTPS when not on localhost; the typed sheet id field and the scan-from-image option still work.
