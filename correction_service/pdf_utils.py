@@ -47,22 +47,25 @@ def read_qr_value(page):
     """Value of the QR code of a page, or None.
 
     The corners are tried clockwise (top left, top right, bottom right,
-    bottom left) and the first QR code that can be decoded wins. A QR code that
-    cannot be decoded at the first resolution is tried again at higher ones.
+    bottom left) and the first QR code that can be decoded wins. The ArUco
+    detector reads the small printed QR codes more reliably than the classic
+    one, so it goes first; the classic detector is only used when it finds
+    nothing, at increasing resolutions.
     """
-    detector = cv2.QRCodeDetector()
-    for scale in RENDER_SCALES:
-        for clip in corner_clips(page.rect):
-            pixmap = page.get_pixmap(
-                matrix=pymupdf.Matrix(scale, scale),
-                clip=clip,
-                colorspace=pymupdf.csRGB,
-                alpha=False,
-            )
-            image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
-            value, _, _ = detector.detectAndDecode(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
-            if value:
-                return value
+    aruco, classic = cv2.QRCodeDetectorAruco(), cv2.QRCodeDetector()
+    for detector, scales in ((aruco, RENDER_SCALES[:1]), (classic, RENDER_SCALES)):
+        for scale in scales:
+            for clip in corner_clips(page.rect):
+                pixmap = page.get_pixmap(
+                    matrix=pymupdf.Matrix(scale, scale),
+                    clip=clip,
+                    colorspace=pymupdf.csRGB,
+                    alpha=False,
+                )
+                image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
+                value, _, _ = detector.detectAndDecode(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
+                if value:
+                    return value
     return None
 
 
