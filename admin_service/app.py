@@ -104,6 +104,7 @@ def enroll_students(exam_id):
 
 
 PRINTING_ALREADY_PRINTED = 2
+PRINTING_NOT_PRINTED = 7
 ORDERED_BY_UNKNOWN = ""
 
 
@@ -237,15 +238,19 @@ def api_exam_sheets(exam_id):
     if db.session.get(Exam, exam_id) is None:
         return jsonify(error="not found"), 404
     try:
-        response = logged_request("GET", PRINTING_URL.rstrip("/") + "/api/exams/%s/sheets" % exam_id, "printing",
-                                    timeout=30, allow_redirects=False)
-        if response.status_code == 404:
+        url = PRINTING_URL + "/api"
+        with xmlrpc.client.ServerProxy(url, headers=tuple(standard_headers().items())) as printing:
+            sheets = logged_xmlrpc(url, "exam_sheets", lambda: printing.exam_sheets(exam_id),
+                                   resource="exams/" + exam_id)
+        if not isinstance(sheets, list):
+            raise ValueError
+        return jsonify(sheets)
+    except xmlrpc.client.Fault as error:
+        if error.faultCode == PRINTING_NOT_PRINTED:
             return jsonify(error="not found"), 404
-        if response.status_code != 200:
-            return jsonify(error="The printing service is not available"), 502
-        return jsonify(response.json())
-    except (requests.RequestException, ValueError):
-        return jsonify(error="The printing service is not available"), 502
+    except (OSError, xmlrpc.client.ProtocolError, ValueError):
+        pass
+    return jsonify(error="The printing service is not available"), 502
 
 
 def read_statistics(base_url, component, fields):

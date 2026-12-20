@@ -1,3 +1,4 @@
+import functools
 import io
 import os
 import sys
@@ -28,25 +29,47 @@ handler = XMLRPCHandler("api")
 handler.connect(app, "/api")
 
 
+def logged_call(function):
+    """XML-RPC function that also writes Printing's own log record of the call."""
+    @functools.wraps(function)
+    def wrapper(*args):
+        status, details = 200, ""
+        try:
+            return function(*args)
+        except Exception as error:
+            status, details = 500, str(error)
+            raise
+        finally:
+            exam_uuid = tracing.valid_uuid(args[0] if args else None)
+            record = tracing.hop_record("printing", request.url_root, "XML-RPC", function.__name__,
+                                        g.started_at, int((time.perf_counter() - g.started_clock) * 1000), status,
+                                        resource="exams/" + exam_uuid if exam_uuid else None, details=details,
+                                        client="admin", client_addr=request.remote_addr)
+            record["server"] = "printing"
+            tracing.post_record(record)
+    return wrapper
+
+
 @handler.register
+@logged_call
 def print_resolution_sheets(exam_id, course, date, n_students, ordered_by):
-    status, details = 200, ""
+    return create_print_job(exam_id, course, date, n_students, ordered_by)
+
+
+@handler.register
+@logged_call
+def exam_sheets(exam_id):
+    """Sheet ids of a printed exam, in the order they appear in the PDF."""
+    if not isinstance(exam_id, str):
+        raise Fault(6, "wrong argument types: expected (str)")
     try:
-        return create_print_job(exam_id, course, date, n_students, ordered_by)
-    except Fault as error:
-        status, details = 500, str(error)
-        raise
-    except Exception as error:
-        status, details = 500, str(error)
-        raise
-    finally:
-        exam_uuid = tracing.valid_uuid(exam_id)
-        record = tracing.hop_record("printing", request.url_root, "XML-RPC", "print_resolution_sheets",
-                                    g.started_at, int((time.perf_counter() - g.started_clock) * 1000), status,
-                                    resource="exams/" + exam_uuid if exam_uuid else None, details=details,
-                                    client="admin", client_addr=request.remote_addr)
-        record["server"] = "printing"
-        tracing.post_record(record)
+        exam_id = parse_uuid(exam_id, "exam_id")
+    except ValueError as error:
+        raise Fault(6, str(error))
+    job = db.session.get(PrintJob, exam_id)
+    if job is None:
+        raise Fault(7, "exam %s was not printed" % exam_id)
+    return [sheet.id for sheet in job.sheets]
 
 
 def create_print_job(exam_id, course, date, n_students, ordered_by):
@@ -104,25 +127,9 @@ def list_sheets(exam_id):
 
 
 @app.route("/exams/<uuid:exam_id>/sheets.pdf")
-@app.route("/api/exams/<uuid:exam_id>/sheets.pdf")
 def download_sheets(exam_id):
     job = PrintJob.query.filter_by(exam_id=exam_id).first_or_404()
     return send_file(io.BytesIO(job.pdf_file), mimetype="application/pdf", download_name=job.filename)
-
-
-@app.route("/api/exams")
-def api_exams():
-    return jsonify([{"exam_id": job.exam_id, "course": job.course, "date": job.date.isoformat(),
-                     "created_at": job.created_at.isoformat(), "n_sheets": len(job.sheets)}
-                    for job in PrintJob.query.order_by(PrintJob.date, PrintJob.exam_id).all()])
-
-
-@app.route("/api/exams/<uuid:exam_id>/sheets")
-def api_sheets(exam_id):
-    job = db.session.get(PrintJob, exam_id)
-    if job is None or not job.sheets:
-        return jsonify(error="not found"), 404
-    return jsonify([sheet.id for sheet in job.sheets])
 
 
 @app.errorhandler(404)
