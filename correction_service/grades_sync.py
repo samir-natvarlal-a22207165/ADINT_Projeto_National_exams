@@ -1,7 +1,7 @@
 """Send the grades of resolution sheets to the Grades service.
 
-A sheet stays in pending_grades until the Grades service accepts it, so nothing
-is lost when that service is down. GRADES_URL defaults to http://127.0.0.1:5005.
+A sheet stays in pending_grades until the Grades service accepts or rejects it, so
+nothing is lost when that service is down or failing. GRADES_URL defaults to http://127.0.0.1:5005.
 """
 import os
 
@@ -37,7 +37,9 @@ def send_pending():
         except requests.RequestException:
             db.session.commit()
             return len(pending) - position  # service down: do not wait for every sheet
-        if response.status_code == 200:
+        # 200: accepted. 4xx: rejected for good (e.g. the sheet belongs to another exam), so retrying would
+        # never help; the Log service already has the failed call. 5xx: try again on the next visit.
+        if response.status_code == 200 or 400 <= response.status_code < 500:
             db.session.delete(item)
     db.session.commit()
     return PendingGrade.query.count()
