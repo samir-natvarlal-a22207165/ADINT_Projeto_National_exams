@@ -11,6 +11,8 @@ from process_student_answers import cover_qr_codes_with_gray_squares, split_pdf_
 
 QUESTIONS = 4
 SHEET_PAGES = QUESTIONS + 1
+CORNER_FRACTION = 0.16  # of the page width: the QR codes take 90 of 612 points, the title starts after 100
+GRAY = (0.5, 0.5, 0.5)
 RENDER_SCALES = (2, 3, 4, 5, 6)  # the QR codes are small, a retry at a higher scale reads most of the missed ones
 
 
@@ -140,6 +142,19 @@ def sheet_problems(group):
     return problems
 
 
+def black_out_corners(page_document):
+    """Cover the four corners where Printing puts the QR codes with grey squares.
+
+    The squares are a bit larger than the QR codes (90 of 612 points) so that a
+    shifted or scaled scan is still covered, and stay clear of the page title.
+    """
+    page = page_document[0]
+    side = page.rect.width * CORNER_FRACTION
+    for x in (page.rect.x0, page.rect.x1 - side):
+        for y in (page.rect.y0, page.rect.y1 - side):
+            page.draw_rect(pymupdf.Rect(x, y, x + side, y + side), color=None, fill=GRAY, overlay=True)
+
+
 def split_scan(data):
     """Find the resolution sheets of a scanned pdf; reject unreadable pdfs.
 
@@ -174,7 +189,9 @@ def split_scan(data):
                 problems.extend(found)
                 continue
             question_pages = [pages[group["pages"][number][0] - 1] for number in range(2, SHEET_PAGES + 1)]
-            cover_qr_codes_with_gray_squares(question_pages)
+            for question_page in question_pages:
+                black_out_corners(question_page)
+            cover_qr_codes_with_gray_squares(question_pages)  # also what the detection finds, for skewed scans
             result.append((position, group["value"], [page_png(q) for q in question_pages]))
         if problems:
             return ScanResult(problems=problems)
