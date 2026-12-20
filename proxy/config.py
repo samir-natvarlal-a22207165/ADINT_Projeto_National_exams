@@ -52,7 +52,6 @@ ACCESS = {
         ("log", r"/", GET),
         ("log", r"/logs", GET),
         ("log", r"/traces", GET),
-        ("log", rf"/traces/{UUID}", GET),
     ],
     "professor": [
         ("correction", r"/", GET),

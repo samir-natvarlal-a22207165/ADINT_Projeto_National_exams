@@ -5,7 +5,7 @@ import sys
 import threading
 from datetime import datetime, timezone
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import Flask, flash, jsonify, redirect, render_template, request, url_for
 from sqlalchemy import func
 from werkzeug.exceptions import HTTPException
 
@@ -145,14 +145,6 @@ def traces():
         rows = LogRecord.query.filter_by(trace_id=trace_id).order_by(LogRecord.timestamp, LogRecord.id).all()
         summaries.append(trace_summary(trace_id, rows))
     return render_template("traces.html", traces=summaries, pagination=pagination)
-
-
-@app.route("/traces/<uuid:trace_id>")
-def trace(trace_id):
-    rows = LogRecord.query.filter_by(trace_id=trace_id).order_by(LogRecord.timestamp, LogRecord.id).all()
-    if not rows:
-        abort(404)
-    return render_template("trace.html", records=rows, summary=trace_summary(trace_id, rows), fields=TEXT_FIELDS)
 
 
 @app.errorhandler(HTTPException)
