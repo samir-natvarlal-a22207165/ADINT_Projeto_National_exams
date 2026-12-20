@@ -1,7 +1,10 @@
 """PDF helpers for the Correction Service (no Flask / database dependency).
 
 split_pdf_into_pages and cover_qr_codes_with_gray_squares are used as they
-are in process_student_answers.py.
+are in process_student_answers.py. The latter is the main cover of the QR
+codes; a check of the page corners and, only where a QR code is still
+visible, grey boxes plus fixed grey corner squares are the fallback (it
+happens on printed, not scanned, pdfs and on shifted or scaled scans).
 """
 import cv2
 import numpy as np
@@ -155,7 +158,7 @@ def black_out_corners(page_document):
 
 
 def find_qr_codes(page):
-    """Boxes (in page coordinates) of the QR codes that can still be detected in the corners of a page.
+    """Boxes (in page coordinates) of the QR codes that can be detected in the corners of a page.
 
     Detection only, nothing is decoded. Both detectors are used, as read_qr_value does.
     """
@@ -169,17 +172,31 @@ def find_qr_codes(page):
     return boxes
 
 
-def cover_remaining_qr_codes(page_document):
-    """Cover with grey squares the QR codes that the corner squares of a page missed (a shifted or scaled scan)."""
+def cover_boxes(page_document, boxes):
+    """Grey squares over the detected QR codes, a little larger than the codes."""
     page = page_document[0]
-    boxes = find_qr_codes(page)
     grow = (COVER_MARGIN - 1) / 2
     for box in boxes:
         box = pymupdf.Rect(box.x0 - box.width * grow, box.y0 - box.height * grow,
                            box.x1 + box.width * grow, box.y1 + box.height * grow)
         page.draw_rect(box, color=None, fill=GRAY, overlay=True)
-    if boxes:
-        cover_qr_codes_with_gray_squares([page_document])  # one more attempt, by the detection of process_student_answers
+
+
+def cover_qr_codes(question_pages):
+    """Hide the QR codes of the question pages (one-page documents, modified in place).
+
+    1. Main: cover_qr_codes_with_gray_squares of process_student_answers, on all the pages.
+    2. Check: look at the four corners of each page again (find_qr_codes).
+    3. Fallback, only for the pages where a QR code is still visible (the teacher's
+       detection finds nothing in printed pdfs): grey squares over the detected
+       codes and over the four corners (black_out_corners).
+    """
+    cover_qr_codes_with_gray_squares(question_pages)
+    for page_document in question_pages:
+        boxes = find_qr_codes(page_document[0])
+        if boxes:
+            cover_boxes(page_document, boxes)
+            black_out_corners(page_document)
 
 
 def split_scan(data):
@@ -216,9 +233,7 @@ def split_scan(data):
                 problems.extend(found)
                 continue
             question_pages = [pages[group["pages"][number][0] - 1] for number in range(2, SHEET_PAGES + 1)]
-            for question_page in question_pages:
-                black_out_corners(question_page)
-                cover_remaining_qr_codes(question_page)  # only for what the squares missed, the detection is slow
+            cover_qr_codes(question_pages)
             result.append((position, group["value"], [page_png(q) for q in question_pages]))
         return ScanResult(result, problems)
     except ScanError:
