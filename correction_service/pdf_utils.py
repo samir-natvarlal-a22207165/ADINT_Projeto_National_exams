@@ -11,6 +11,7 @@ from process_student_answers import cover_qr_codes_with_gray_squares, split_pdf_
 
 QUESTIONS = 4
 SHEET_PAGES = QUESTIONS + 1
+RENDER_SCALES = (2, 3, 4, 5, 6)  # the QR codes are small, a retry at a higher scale reads most of the missed ones
 
 
 class ScanError(ValueError):
@@ -22,9 +23,15 @@ class InvalidPdfError(ScanError):
 
 
 class ScanResult(list):
-    def __init__(self, sheets=(), incomplete_reason=None):
+    """The usable sheets as (position, sheet value, question pngs), plus the problems found."""
+
+    def __init__(self, sheets=(), problems=()):
         super().__init__(sheets)
-        self.incomplete_reason = incomplete_reason
+        self.problems = list(problems)
+
+    @property
+    def incomplete_reason(self):
+        return "; ".join(self.problems) or None
 
 
 def corner_clips(rect):
@@ -42,30 +49,31 @@ def read_qr_value(page):
     """Value of the QR code of a page, or None.
 
     The corners are tried clockwise (top left, top right, bottom right,
-    bottom left) and the first QR code that can be decoded wins.
+    bottom left) and the first QR code that can be decoded wins. A QR code that
+    cannot be decoded at the first resolution is tried again at higher ones.
     """
     detector = cv2.QRCodeDetector()
-    for clip in corner_clips(page.rect):
-        pixmap = page.get_pixmap(
-            matrix=pymupdf.Matrix(2, 2),
-            clip=clip,
-            colorspace=pymupdf.csRGB,
-            alpha=False,
-        )
-        image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
-        value, _, _ = detector.detectAndDecode(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
-        if value:
-            return value
+    for scale in RENDER_SCALES:
+        for clip in corner_clips(page.rect):
+            pixmap = page.get_pixmap(
+                matrix=pymupdf.Matrix(scale, scale),
+                clip=clip,
+                colorspace=pymupdf.csRGB,
+                alpha=False,
+            )
+            image = np.frombuffer(pixmap.samples, dtype=np.uint8).reshape(pixmap.height, pixmap.width, 3)
+            value, _, _ = detector.detectAndDecode(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY))
+            if value:
+                return value
     return None
 
 
-def read_sheet_qr(sheet_pages):
-    """QR value of a sheet: the first one found on its pages (normally the first page)."""
-    for page_document in sheet_pages:
-        value = read_qr_value(page_document[0])
-        if value:
-            return value
-    return None
+def parse_qr_value(value):
+    """(sheet value, page number) of a page QR code "<sheet>:<n>"; a bare sheet value has no page number."""
+    sheet, _, number = value.rpartition(":")
+    if sheet and number.isascii() and number.isdigit():
+        return sheet, int(number)
+    return value, None
 
 
 def page_png(page_document):
@@ -76,8 +84,70 @@ def page_png(page_document):
     ).tobytes("png")
 
 
+def group_pages(labels):
+    """Group the pages of a scan by sheet, in order of first appearance.
+
+    labels has the (sheet value, page number) of every page, None when the QR
+    code cannot be read. A group is {"value", "pages": {page number: [pdf pages]},
+    "run": [pdf pages] (printed without page numbers), "bad": [pdf pages whose
+    page number is out of range]}; pdf pages are counted from 1.
+    """
+    groups, numbered, problems = [], {}, []
+    for index, label in enumerate(labels, start=1):
+        if label is None:
+            problems.append("page %d of the PDF has no readable QR code" % index)
+            continue
+        value, number = label
+        if number is None:
+            # old sheets: only a run of consecutive pages with the same value is one sheet
+            last = groups[-1] if groups else None
+            if last and last["run"] and last["value"] == value and last["run"][-1] == index - 1:
+                last["run"].append(index)
+            else:
+                groups.append({"value": value, "pages": {}, "run": [index], "bad": []})
+            continue
+        group = numbered.get(value)
+        if group is None:
+            group = numbered[value] = {"value": value, "pages": {}, "run": [], "bad": []}
+            groups.append(group)
+        if 1 <= number <= SHEET_PAGES:
+            group["pages"].setdefault(number, []).append(index)
+        else:
+            group["bad"].append(index)
+    return groups, problems
+
+
+def sheet_problems(group):
+    """Problems that keep a group of pages from being a usable sheet (empty if usable)."""
+    value, pages = group["value"], group["pages"]
+    if group["run"]:
+        run = group["run"]
+        if len(run) != SHEET_PAGES:
+            return ["sheet %s (pages %d-%d of the PDF) has %d page(s), expected %d"
+                    % (value, run[0], run[-1], len(run), SHEET_PAGES)]
+        group["pages"] = {number: [page] for number, page in enumerate(run, start=1)}
+        return []
+    problems = ["page %d of the PDF: sheet %s has a page number outside 1-%d" % (page, value, SHEET_PAGES)
+                for page in group["bad"]]
+    missing = [number - 1 for number in range(2, SHEET_PAGES + 1) if number not in pages]
+    if missing:
+        problems.append("sheet %s: question%s %s missing"
+                        % (value, "s" if len(missing) > 1 else "", ", ".join(str(n) for n in missing)))
+    for number in range(2, SHEET_PAGES + 1):
+        if len(pages.get(number, ())) > 1:
+            problems.append("sheet %s: question %d appears on pages %s of the PDF"
+                            % (value, number - 1, ", ".join(str(p) for p in pages[number])))
+    return problems
+
+
 def split_scan(data):
-    """return sheet blocks and any incomplete reason; reject unreadable pdfs."""
+    """Find the resolution sheets of a scanned pdf; reject unreadable pdfs.
+
+    The QR code of every page is "<sheet id>:<page>" (page 1 = instructions),
+    so the pages are placed by it, wherever they are in the PDF. The usable
+    sheets come back as (position, sheet value, [4 question pngs]) and
+    everything else is listed in the problems of the result.
+    """
     try:
         document = pymupdf.open(stream=data, filetype="pdf")
     except Exception:
@@ -89,35 +159,25 @@ def split_scan(data):
             raise InvalidPdfError("The PDF is encrypted or password protected.")
         if document.page_count == 0:
             raise InvalidPdfError("The PDF is empty.")
-        if document.page_count % SHEET_PAGES:
-            return ScanResult(incomplete_reason=
-                "The PDF has %d page(s); it must be a multiple of %d (one block of %d pages per resolution sheet)."
-                % (document.page_count, SHEET_PAGES, SHEET_PAGES)
-            )
 
         pages = split_pdf_into_pages(document)
-        sheets, missing = [], []
-        for start in range(0, len(pages), SHEET_PAGES):
-            position = start // SHEET_PAGES + 1
-            sheet_pages = pages[start:start + SHEET_PAGES]
-            value = read_sheet_qr(sheet_pages)
-            if value is None:
-                missing.append(position)
-            else:
-                sheets.append((position, value, sheet_pages[1:]))
-        if missing:
-            return ScanResult(incomplete_reason=
-                "No readable QR code on sheet(s) %s of the PDF (pages %s). The PDF was saved as incomplete."
-                % (
-                    ", ".join(str(p) for p in missing),
-                    ", ".join("%d-%d" % ((p - 1) * SHEET_PAGES + 1, p * SHEET_PAGES) for p in missing),
-                )
-            )
+        labels = []
+        for page_document in pages:
+            value = read_qr_value(page_document[0])
+            labels.append(parse_qr_value(value) if value else None)
+        groups, problems = group_pages(labels)
 
         result = []
-        for position, value, question_pages in sheets:
+        for position, group in enumerate(groups, start=1):
+            found = sheet_problems(group)
+            if found:
+                problems.extend(found)
+                continue
+            question_pages = [pages[group["pages"][number][0] - 1] for number in range(2, SHEET_PAGES + 1)]
             cover_qr_codes_with_gray_squares(question_pages)
-            result.append((position, value, [page_png(q) for q in question_pages]))
+            result.append((position, group["value"], [page_png(q) for q in question_pages]))
+        if problems:
+            return ScanResult(problems=problems)
         return ScanResult(result)
     except ScanError:
         raise

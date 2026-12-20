@@ -33,8 +33,8 @@ def build_resolution_pdf(template_path, sheet_ids, course, date):
     """One PDF with a copy of the template per sheet.
 
     Every page gets the title "<course> - <date> - page <n>" (n counts the
-    instructions page as page 1) and a QR code with the sheet id. The titles are
-    the same for every sheet of the exam, so only the QR codes differ.
+    instructions page as page 1) and a QR code with "<sheet id>:<n>". The titles
+    are the same for every sheet of the exam, so only the QR codes differ.
     """
     result = pymupdf.open()
     try:
@@ -45,7 +45,7 @@ def build_resolution_pdf(template_path, sheet_ids, course, date):
                     suffix = " - %s - page %d" % (date, page.number + 1)
                     title = fit_course(course, suffix, width) + suffix
                     add_page_titles([page], title)
-                add_qr_code_to_pages(copy, str(sheet_id))
+                    add_qr_code_to_pages([page], "%s:%d" % (sheet_id, page.number + 1))
                 result.insert_pdf(copy)
         return result.tobytes()
     finally:
