@@ -1,5 +1,6 @@
 """exam presence; the admin service defaults to local port 5002. The page is used through the proxy."""
 import os
+from datetime import datetime, timezone
 
 import requests
 from flask import Flask, g, jsonify, render_template, request
@@ -139,6 +140,11 @@ def delete_attendance(attendance_id):
     attendance = db.session.get(Attendance, attendance_id)
     if attendance is None:
         return error("not found", 404)
+    # meant for fixing mistakes during the exam: only by who registered it, and only on that day
+    if g.user_id is None or attendance.registered_by != g.user_id:
+        return error("Only the invigilator who registered this student can remove the registration", 403)
+    if attendance.registered_at.date() != datetime.now(timezone.utc).date():
+        return error("A registration can only be removed on the day it was made", 403)
     db.session.delete(attendance)
     db.session.commit()
     return "", 204
