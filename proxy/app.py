@@ -48,9 +48,17 @@ def safe_next(target):
     return None
 
 
-def is_allowed(role, service, method, path):
+def role_menu(user):
+    """Menu of the user's role; a superuser gets the entries of every role."""
+    if user.get("is_superuser"):
+        return list(dict.fromkeys(entry for entries in MENU.values() for entry in entries))
+    return MENU.get(user["role"], [])
+
+
+def is_allowed(role, service, method, path, superuser=False):
     method = "GET" if method == "HEAD" else method
-    for rule_service, pattern, methods in ACCESS.get(role, []):
+    rules = [rule for rules in ACCESS.values() for rule in rules] if superuser else ACCESS.get(role, [])
+    for rule_service, pattern, methods in rules:
         if rule_service == service and (methods is None or method in methods) and re.fullmatch(pattern, path):
             return True
     return False
@@ -60,7 +68,7 @@ def error_page(status, title, message):
     if wants_json():
         return jsonify({"error": message}), status
     user = current_user()
-    menu = MENU.get(user["role"], []) if user else []
+    menu = role_menu(user) if user else []
     return render_template("error.html", title=title, message=message, user=user, menu=menu), status
 
 
@@ -118,7 +126,7 @@ def home():
     if user is None:
         g.log_details = "authentication required"
         return redirect(url_for("login"))
-    return render_template("home.html", user=user, menu=MENU.get(user["role"], []))
+    return render_template("home.html", user=user, menu=role_menu(user))
 
 
 HTML_LINK = re.compile(r"""(\b(?:href|action|src)\s*=\s*)(["'])/(?!/)""", re.IGNORECASE)
@@ -134,7 +142,7 @@ def rewrite_html(text, service, user):
     """
     text = HTML_LINK.sub(lambda m: "%s%s/%s/" % (m.group(1), m.group(2), service), text)
     text = HTML_NAV.sub("", text)
-    bar = render_template("bar.html", user=user, menu=MENU.get(user["role"], []))
+    bar = render_template("bar.html", user=user, menu=role_menu(user))
     if HTML_BODY.search(text):
         return HTML_BODY.sub(lambda m: m.group(0) + bar, text, count=1)
     return bar + text
@@ -265,7 +273,7 @@ def forward(service, path):
         return redirect(url_for("login", next=request.full_path.rstrip("?")))
 
     service_path = "/" + path
-    if not is_allowed(user["role"], service, request.method, service_path):
+    if not is_allowed(user["role"], service, request.method, service_path, user.get("is_superuser")):
         g.log_details = "role %s denied service %s path %s" % (user["role"], service, service_path)
         return error_page(403, "Forbidden", "Your role does not have access to this page.")
 
