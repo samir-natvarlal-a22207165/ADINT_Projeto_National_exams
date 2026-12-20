@@ -210,9 +210,20 @@ def api_exam(exam_id):
 @app.route("/api/students/<uuid:student_id>/exams")
 def api_student_exams(student_id):
     enrollments = Enrollment.query.filter_by(student_id=student_id).all()
-    exams = sorted((e.exam for e in enrollments), key=lambda exam: (exam.date, exam.id))
-    return jsonify(student_number=enrollments[0].student_number if enrollments else None,
-                   exams=[exam.to_dict() for exam in exams])
+    exams = [exam.to_dict() for exam in sorted((e.exam for e in enrollments), key=lambda exam: (exam.date, exam.id))]
+    number = enrollments[0].student_number if enrollments else None
+    sheets = {}
+    if number is not None:
+        try:
+            response = logged_request("GET", PRESENCE_URL + "/api/students/%d/sheets" % number, "presence")
+            if response.status_code != 200:
+                raise ValueError
+            sheets = {entry["exam_id"]: entry["sheet_id"] for entry in response.json()["sheets"]}
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            return jsonify(error="The presence service is not available"), 502
+    for exam in exams:
+        exam["sheet_id"] = sheets.get(exam["id"])
+    return jsonify(student_number=number, exams=exams)
 
 
 @app.route("/api/exams/<uuid:exam_id>/students")

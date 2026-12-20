@@ -1,4 +1,4 @@
-"""exam grades; ADMIN_URL, CORRECTION_URL and PRESENCE_URL default to local ports 5002, 5004 and 5006."""
+"""exam grades; ADMIN_URL and CORRECTION_URL default to local ports 5002 and 5004."""
 import math
 import os
 import sys
@@ -13,7 +13,6 @@ from utils import UUIDConverter
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 ADMIN_URL = os.environ.get("ADMIN_URL", "http://127.0.0.1:5002").rstrip("/")
 CORRECTION_URL = os.environ.get("CORRECTION_URL", "http://127.0.0.1:5004").rstrip("/")
-PRESENCE_URL = os.environ.get("PRESENCE_URL", "http://127.0.0.1:5006").rstrip("/")
 
 app = Flask(__name__)
 app.url_map.converters["uuid"] = UUIDConverter
@@ -39,19 +38,11 @@ def fetch(url, component):
 
 
 def student_exams():
-    """(student number, enrolled exams) of the logged-in student, from the Admin service."""
+    """Exams the logged-in student is enrolled in, from the Admin service; each has the sheet_id registered
+    by the invigilators, or None."""
     if g.user_role != "student" or g.user_id is None:
         abort(403)
-    data = fetch(ADMIN_URL + "/api/students/%s/exams" % g.user_id, "admin").json()
-    return data["student_number"], data["exams"]
-
-
-def student_sheets(number):
-    """{exam id: sheet id} registered by the invigilators, from the Presence service."""
-    if number is None:
-        return {}
-    data = fetch(PRESENCE_URL + "/api/students/%d/sheets" % number, "presence").json()
-    return {entry["exam_id"]: entry["sheet_id"] for entry in data["sheets"]}
+    return fetch(ADMIN_URL + "/api/students/%s/exams" % g.user_id, "admin").json()["exams"]
 
 
 def grade_of(exam_id, sheet_id):
@@ -65,38 +56,28 @@ def index():
 
 @app.route("/grades")
 def my_grades():
-    rows, errors, sheets = [], [], None
     try:
-        number, exams = student_exams()
+        exams = student_exams()
     except (ValueError, KeyError, TypeError):
-        return render_template("grades.html", rows=[], errors=["The admin service is not available"]), 502
-    try:
-        sheets = student_sheets(number)
-    except (ValueError, KeyError, TypeError):
-        errors.append("Exam attendance can not be read at the moment, so grades can not be shown.")
+        return render_template("grades.html", rows=[], errors=["Your exams can not be read at the moment, try again later."]), 502
+    rows = []
     for exam in exams:
-        record, status = None, "Not available"
-        if sheets is not None:
-            sheet_id = sheets.get(exam["id"])
-            if sheet_id is None:
-                status = "No attendance registered"
+        record, status = None, "No attendance registered"
+        if exam.get("sheet_id") is not None:
+            record = grade_of(exam["id"], exam["sheet_id"])
+            if record is None or record.total is None:
+                record, status = None, "Waiting for correction"
             else:
-                record = grade_of(exam["id"], sheet_id)
-                if record is None or record.total is None:
-                    record, status = None, "Waiting for correction"
-                else:
-                    status = "Corrected"
+                status = "Corrected"
         rows.append({"exam": exam, "record": record, "status": status})
-    return render_template("grades.html", rows=rows, errors=errors,
-                           maximum=QUESTIONS * MAX_GRADE_PER_QUESTION)
+    return render_template("grades.html", rows=rows, errors=[], maximum=QUESTIONS * MAX_GRADE_PER_QUESTION)
 
 
 @app.route("/exams/<uuid:exam_id>/scan.pdf")
 def my_scan(exam_id):
     # the sheet comes from the student's identity, never from the URL
     try:
-        number, _ = student_exams()
-        sheet_id = student_sheets(number).get(exam_id)
+        sheet_id = next((exam.get("sheet_id") for exam in student_exams() if exam["id"] == exam_id), None)
         record = grade_of(exam_id, sheet_id) if sheet_id else None
         if record is None or record.total is None:
             abort(404)
