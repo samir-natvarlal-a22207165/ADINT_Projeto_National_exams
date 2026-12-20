@@ -9,7 +9,7 @@ from urllib.parse import quote, urlsplit
 import requests
 from flask import Flask, Response, flash, g, jsonify, redirect, render_template, request, session, url_for
 
-from config import ACCESS, LOG_URL, MENU, SERVICES, USER_URL, VALIDATORS
+from config import ACCESS, LOG_URL, MENU, SERVICES, SLOW, SLOW_TIMEOUT, USER_URL, VALIDATORS
 from tracing import init_tracing, logged_request
 
 app = Flask(__name__, static_folder=None)
@@ -270,6 +270,12 @@ def forward(service, path):
     })
     cookies = {k: v for k, v in request.cookies.items() if k != app.config["SESSION_COOKIE_NAME"]}
 
+    timeout = TIMEOUT
+    for rule_service, pattern, methods in SLOW:
+        if rule_service == service and request.method in methods and re.fullmatch(pattern, service_path):
+            timeout = SLOW_TIMEOUT
+            break
+
     try:
         upstream = logged_request(
             request.method,
@@ -281,7 +287,7 @@ def forward(service, path):
             headers=headers,
             cookies=cookies,
             allow_redirects=False,
-            timeout=TIMEOUT,
+            timeout=timeout,
         )
     except requests.RequestException:
         g.log_details = "The %s service is not available" % service

@@ -67,6 +67,12 @@ VALIDATORS = [
     ("admin", rf"/exams/{UUID}/enroll", "POST", "validate_enrollment"),
     ("correction", r"/assignments", "POST", "validate_professor"),
 ]
+# scan processing grows with the number of sheets, so these routes get a longer timeout (GET confirm also splits the PDF)
+SLOW = [
+    ("correction", r"/upload", ("POST",)),
+    ("correction", rf"/uploads/{UUID}/confirm", ("GET", "POST")),
+]
+SLOW_TIMEOUT = 600
 MENU = {
     "administrator": [
         ("Exams", "/admin/exams"),
