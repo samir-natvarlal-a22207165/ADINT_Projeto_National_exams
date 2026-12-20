@@ -32,4 +32,25 @@
   {% endfor %}
   </tbody>
 </table>
+<script>
+fetch("/api/professors", {credentials: "same-origin", headers: {"Accept": "application/json"}})
+  .then(function (response) { return response.ok ? response.json() : []; })
+  .then(function (professors) {
+    var input = document.getElementById("professor_login");
+    if (!input || !Array.isArray(professors) || professors.length === 0) { return; }
+    var select = document.createElement("select");
+    select.name = "professor_login";
+    select.id = "professor_login";
+    select.required = true;
+    professors.forEach(function (professor) {
+      var option = document.createElement("option");
+      option.value = professor.login;
+      option.textContent = professor.name + " (" + professor.login + ")";
+      option.selected = professor.login === input.value;
+      select.appendChild(option);
+    });
+    input.replaceWith(select);
+  })
+  .catch(function () {});
+</script>
 {% endblock %}

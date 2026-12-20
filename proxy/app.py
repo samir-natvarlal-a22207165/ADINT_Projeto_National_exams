@@ -225,6 +225,24 @@ def validate_professor():
     return data, files
 
 
+@app.route("/api/professors")
+def professors():
+    """Professors for the assignment form (Correction can not ask the User service itself)."""
+    user = current_user()
+    if user is None:
+        g.log_details = "authentication required"
+        return jsonify({"error": "authentication required"}), 401
+    if user["role"] != "administrator":
+        g.log_details = "forbidden"
+        return jsonify({"error": "only administrators can list professors"}), 403
+    try:
+        users = user_lookup({"role": "professor"})
+    except ValueError:
+        return jsonify({"error": "The user service is not available"}), 502
+    users.sort(key=lambda professor: professor.get("name", "").lower())
+    return jsonify([{"login": professor["login"], "name": professor["name"]} for professor in users])
+
+
 @app.route("/<service>/", defaults={"path": ""}, methods=["GET", "POST", "DELETE"])
 @app.route("/<service>/<path:path>", methods=["GET", "POST", "DELETE"])
 def forward(service, path):
